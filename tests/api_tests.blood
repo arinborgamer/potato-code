@@ -1,0 +1,237 @@
+namespace potato_code
+
+priv fn demo_config(provider: Provider) -> Config {
+    Config { provider, model: "test-model", endpoint: "http://127.0.0.1:11434/v1/chat/completions" }
+}
+
+// The same incremental decoder as the live pipe, with deterministic chunk sizes.
+priv fn replay(provider: Provider, wire: str, chunk: u64)
+    -> Reply needs { std.sys.Stdio } fails { Problem, std.json.Bad } {
+    let state = StreamState {}
+    let src = std.bytes.of_str(wire)
+    let pos: u64 = 0
+    while pos < src.len() {
+        let next = std.num.min(pos + chunk, src.len())
+        ingest(mut state, provider, src[pos..next])?
+        pos = next
+    }
+    finish_reply(move state, provider)?
+}
+
+priv fn sse(data: str) -> str { "data: $data\r\n\r\n" }
+
+priv fn anthropic_wire() -> str {
+    let wire = ": heartbeat\r\n\r\nevent: message_start\r\n"
+    wire.push(sse(r#"{"type":"message_start","message":{}}"#))
+    wire.push(sse(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#))
+    wire.push(sse(r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"α🥔你"}}"#))
+    wire.push(sse(r#"{"type":"content_block_stop","index":0}"#))
+    wire.push(sse(r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"ReadFile","input":{}}}"#))
+    wire.push(sse(r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"path\":"}}"#))
+    wire.push(sse(r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"\"a.txt\"}"}}"#))
+    wire.push(sse(r#"{"type":"content_block_stop","index":1}"#))
+    wire.push(sse(r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#))
+    wire.push(sse(r#"{"type":"message_stop"}"#))
+    wire
+}
+
+priv fn openai_wire() -> str {
+    let wire = sse(r#"{"choices":[{"index":0,"delta":{"role":"assistant","content":null}}]}"#)
+    wire.push(sse(r#"{"choices":[{"delta":{"content":"one "}}]}"#))
+    wire.push(sse(r#"{"choices":[{"delta":{"content":"two","tool_calls":[{"index":0,"id":"r","function":{"name":"ReadFile","arguments":"{\"path\""}},{"index":1,"id":"b","function":{"name":"Bash","arguments":"{\"command\":"}}]}}]}"#))
+    wire.push(sse(r#"{"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"arguments":"\"exit 7\"}"}},{"index":0,"function":{"arguments":":\"a.txt\"}"}}]}}]}"#))
+    wire.push(sse(r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#))
+    wire.push(sse(r#"{"choices":[],"usage":{"total_tokens":24}}"#))
+    wire.push(sse("[DONE]"))
+    wire
+}
+
+test "Anthropic stream preserves Unicode and assembles input JSON at every tested chunk size" {
+    provide { std.sys.Stdio.Capture } {
+        let wire = anthropic_wire()
+        for size in 1..=64 {
+            std.sys.Stdio.Capture.clear_stdout()
+            let reply = replay(.Anthropic, wire, size)?
+            assert std.sys.Stdio.Capture.stdout_text()? == "α🥔你"
+            assert reply.text == "α🥔你" && reply.stop_reason == "tool_use"
+            assert reply.calls.len() == 1
+            assert reply.calls[0].id == "t1"
+            assert reply.calls[0].name == "ReadFile"
+            assert reply.calls[0].args == r#"{"path":"a.txt"}"#
+        }
+    }
+}
+
+test "OpenAI interleaved deltas keep separate IDs and arguments" {
+    provide { std.sys.Stdio.Capture } {
+        let wire = openai_wire()
+        for size in 1..=64 {
+            std.sys.Stdio.Capture.clear_stdout()
+            let reply = replay(.OpenAI, wire, size)?
+            assert std.sys.Stdio.Capture.stdout_text()? == "one two"
+            assert reply.stop_reason == "tool_use"
+            assert reply.calls.len() == 2
+            assert reply.calls[0].id == "r" && reply.calls[0].name == "ReadFile"
+            assert reply.calls[0].args == r#"{"path":"a.txt"}"#
+            assert reply.calls[1].id == "b" && reply.calls[1].name == "Bash"
+            assert reply.calls[1].args == r#"{"command":"exit 7"}"#
+        }
+    }
+}
+
+test "Ollama can send object arguments without an ID" {
+    provide { std.sys.Stdio.Null } {
+        let wire = sse(r#"{"choices":[{"delta":{"tool_calls":[{"function":{"name":"Grep","arguments":{"pattern":"hello","path":"."}}}]},"finish_reason":"stop"}]}"#)
+        wire.push(sse("[DONE]"))
+        let reply = replay(.Ollama, wire, 1)?
+        assert reply.stop_reason == "tool_use" && reply.calls.len() == 1
+        assert reply.calls[0].id == "call_0"
+        assert reply.calls[0].args == r#"{"pattern":"hello","path":"."}"#
+    }
+}
+
+test "SSE delivers text on the blank line before finish" {
+    provide { std.sys.Stdio.Capture } {
+        let state = StreamState {}
+        ingest(mut state, .OpenAI, "data: {\"choices\":[\n")?
+        ingest(mut state, .OpenAI, "data: {\"delta\":{\"content\":\"first\"}}]}\n")?
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        ingest(mut state, .OpenAI, "\n")?
+        assert std.sys.Stdio.Capture.stdout_text()? == "first"
+        assert !state.done
+    }
+}
+
+priv fn refused_stream(provider: Provider, wire: str) -> bool needs { std.sys.Stdio } {
+    try {
+        let _ = replay(provider, wire, 7)?
+        false
+    } catch {
+        std.json.Bad { .. } | Problem { .. } => true
+    }
+}
+
+test "Partial errors malformed payloads and inconsistent finish states cannot yield runnable tools" {
+    provide { std.sys.Stdio.Null } {
+        assert refused_stream(.OpenAI, sse("{"))
+        assert refused_stream(.OpenAI, sse("[DONE]"))
+        assert refused_stream(.OpenAI, openai_wire().replace(sse("[DONE]"), ""))
+        assert refused_stream(.OpenAI, sse(r#"{"error":{"message":"failure"}}"#))
+        assert refused_stream(.OpenAI, sse(r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#))
+        assert refused_stream(.OpenAI, openai_wire().replace("tool_calls\"}", "length\"}"))
+        assert refused_stream(.OpenAI, openai_wire().replace("\"id\":\"r\"", "\"id\":\"b\""))
+        assert refused_stream(.OpenAI, openai_wire().replace("a.txt\\\"}", "a.txt\\\""))
+        assert refused_stream(.Anthropic, anthropic_wire().replace("message_stop", "ping"))
+        assert refused_stream(.Anthropic, anthropic_wire().replace("content_block_stop", "ping"))
+        assert refused_stream(.Anthropic, anthropic_wire().replace("input_json_delta", "text_delta"))
+        assert refused_stream(.Anthropic, sse(r#"{"type":"error","error":{"type":"overloaded_error"}}"#))
+    }
+}
+
+test "All providers encode prompts models and exactly four structured tools" {
+    let providers: Vec<Provider> = [.Anthropic, .OpenAI, .Ollama]
+    let prompt = "line\n\"quoted\" \\ $5 🥔"
+    for provider in providers {
+        let cfg = demo_config(provider)
+        cfg.model = "embedded\"quote"
+        let body = request_body(cfg, [user_message(prompt)])
+        let doc = one_object(body)?
+        assert doc.field("model")?.as_str()? == "embedded\"quote"
+        assert doc.field("stream")?.as_bool()?
+        let last: u64 = if provider is .Anthropic { 0 } else { 1 }
+        assert doc.field("messages")?.index(last)?.field("content")?.as_str()? == prompt
+        let list = doc.field("tools")?
+        let names: Vec<str> = []
+        while list.next_elem()? is .Some(tool) {
+            if provider is .Anthropic {
+                names.push(tool.field("name")?.as_str()?)
+                assert tool.field("input_schema")?.field("type")?.as_str()? == "object"
+            } else {
+                let f = tool.field("function")?
+                names.push(f.field("name")?.as_str()?)
+                assert f.field("parameters")?.field("type")?.as_str()? == "object"
+            }
+        }
+        assert std.text.join(names, ",") == "ReadFile,EditFile,Grep,Bash"
+    }
+}
+
+test "curl config rejects multiline key injection" {
+    let cfg = demo_config(.Anthropic)
+    cfg.key = "test\nurl = bad"
+    assert (try curl_input(cfg, "{}")).is_err()
+}
+
+test "Defaults handle base URLs API keys and Ollama isolation" {
+    provide { std.sys.Env.Test } {
+        let a = cli.parse<Options>([])?
+        assert (try configure(a)).is_err()
+        std.sys.Env.Test.set("ANTHROPIC_API_KEY", "dummy-a")
+        std.sys.Env.Test.set("OPENAI_API_KEY", "dummy-o")
+        let first = configure(a)?
+        assert first.key == "dummy-a" && first.endpoint == "https://api.anthropic.com/v1/messages"
+        let second = configure(cli.parse<Options>(["--provider", "openai", "--base-url", "https://example.test/v1/"])?)?
+        assert second.key == "dummy-o" && second.endpoint == "https://example.test/v1/chat/completions"
+        let local = configure(cli.parse<Options>(["--provider", "ollama", "--model", "tiny"])?)?
+        assert local.key == "" && local.model == "tiny"
+        assert local.endpoint == "http://127.0.0.1:11434/v1/chat/completions"
+    }
+}
+
+test "Reject invalid schemes non-local cleartext and credential-bearing URLs" {
+    provide { std.sys.Env.Test } {
+        for endpoint in ["file:///a", "https://user:pwd@host", "http://remote.test", "http://localhost.example",
+            "https://test/path?token=oops", "https://test/#frag"] {
+            let opts = cli.parse<Options>(["--provider", "ollama", "--base-url", endpoint.clone()])?
+            assert (try configure(opts)).is_err()
+        }
+    }
+}
+
+test "OpenAI first event survives a split UTF-8 BOM and CR-only framing" {
+    provide { std.sys.Stdio.Capture } {
+        let wire = std.text.from_utf8_lossy(b"\xef\xbb\xbf")
+        wire.push(sse(r#"{"choices":[{"delta":{"content":"starts here"},"finish_reason":"stop"}]}"#))
+        wire.push(sse("[DONE]"))
+        let reply = replay(.OpenAI, wire.replace("\r\n", "\r"), 1)?
+        assert reply.text == "starts here"
+        assert std.sys.Stdio.Capture.stdout_text()? == "starts here"
+    }
+}
+
+test "Stress streaming 4096 Unicode deltas through a single response" {
+    provide { std.sys.Stdio.Null } {
+        let state = StreamState {}
+        let data = sse(r#"{"choices":[{"delta":{"content":"🥔"}}]}"#)
+        for _ in 0..4096 {
+            ingest(mut state, .OpenAI, data)?
+        }
+        ingest(mut state, .OpenAI, sse(r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#))?
+        ingest(mut state, .OpenAI, sse("[DONE]"))?
+        let reply = finish_reply(move state, .OpenAI)?
+        assert reply.text.len() == 16_384 && reply.calls.is_empty()
+        assert reply.text.starts_with("🥔🥔") && reply.text.ends_with("🥔🥔")
+    }
+}
+
+test "Reject oversized SSE lines and too many calls before tool dispatch" {
+    provide { std.sys.Stdio.Null } {
+        let huge = "x"
+        for _ in 0..20 { huge = "$huge$huge" }
+        huge.push("x")
+        let state = StreamState {}
+        let too_long = try { ingest(mut state, .OpenAI, huge)?; false } catch {
+            Problem { message } => message.contains("oversized")
+            std.json.Bad { .. } => false
+        }
+        assert too_long
+        let wire = ""
+        for i in 0..33 {
+            let call = "{\"index\":$i,\"id\":\"t$i\",\"function\":{\"name\":\"Bash\",\"arguments\":\"{}\"}}"
+            wire.push(sse("{\"choices\":[{\"delta\":{\"tool_calls\":[$call]}}]}"))
+        }
+        wire.push(sse(r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#))
+        wire.push(sse("[DONE]"))
+        assert refused_stream(.OpenAI, wire)
+    }
+}

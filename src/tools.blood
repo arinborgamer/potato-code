@@ -86,8 +86,13 @@ priv fn forbidden_leaf(name: str) -> bool {
         || s.contains("/") || s.contains("\\") || visible(s, false) != s { return true }
     let parts = s.split(".")
     let stem = parts[0].trim()
+    if stem.starts_with("com") || stem.starts_with("lpt") {
+        let suffix: view str = stem[3..]
+        if suffix == "¹" || suffix == "²" || suffix == "³" { return true }
+        if suffix.len() == 1 && suffix.byte(0) >= '0' && suffix.byte(0) <= '9' { return true }
+    }
     stem == "nul" || stem == "con" || stem == "prn" || stem == "aux" || stem == "conin$$"
-        || stem == "conout$$" || ((stem.starts_with("com") || stem.starts_with("lpt")) && stem.len() == 4)
+        || stem == "conout$$"
 }
 
 // Check every component, including intermediate directories. A final missing
@@ -174,8 +179,14 @@ priv fn edit_file(mut ui: Console, raw: str, old: str, fresh: str) -> str
         fail Problem { message: "Empty old_str is only valid for a new file." }
     }
     let original = if create { "" } else { file_text(path)? }
-    let changed = if create { fresh.clone() } else { replacement(original, old, fresh)? }
-    show_diff(ui, old, fresh)?
+    // ReadFile exposes lines without terminators. Adapt LF snippets only in a
+    // consistently CRLF file. Explicit CR in either argument requests a byte-exact edit.
+    let adapt = !old.contains("\r") && !fresh.contains("\r") && original.contains("\r\n")
+        && !original.replace("\r\n", "").contains("\n")
+    let before = if adapt { old.replace("\n", "\r\n") } else { old.clone() }
+    let after = if adapt { fresh.replace("\n", "\r\n") } else { fresh.clone() }
+    let changed = if create { after.clone() } else { replacement(original, before, after)? }
+    show_diff(ui, before, after)?
     if !allow(mut ui, false)? { fail Problem { message: "EditFile denied. File unchanged." } }
     let checked = local_path(raw, create)?
     if create {

@@ -1,0 +1,116 @@
+namespace potato_code
+
+// Drive the real loop by inspecting the provider-visible conversation. This
+// layer has no process, network or filesystem capability.
+priv layer LlmClient.Script: LlmClient {
+    fn complete(cfg: Config, history: Vec<str>) -> Reply fails { Problem } {
+        let second: u64 = if cfg.provider is .Anthropic { 3 } else { 4 }
+        if history.len() == 1 {
+            return Reply { stop_reason: "tool_use", calls: [
+                Invocation { index: 0, name: "ReadFile", id: "id1", args: r#"{"path":"note"}"# },
+                Invocation { index: 1, name: "Bash", id: "id2", args: r#"{"command":"exit 7"}"# }
+            ] }
+        }
+        if history.len() == second {
+            if !history[2].contains("original") || !history[second - 1].contains("exit 7") {
+                fail Problem { message: "Missing first-round results." }
+            }
+            return Reply { stop_reason: "tool_use", calls: [
+                Invocation { index: 0, name: "EditFile", id: "id3",
+                    args: r#"{"path":"note","old_str":"original","new_str":"revised"}"# }
+            ] }
+        }
+        if history.len() == second + 2 && history[second + 1].contains("Updated note") {
+            return Reply { text: "done", stop_reason: "end_turn" }
+        }
+        if history.len() == second + 4 && history[second + 2].contains("done") {
+            return Reply { text: "remembered", stop_reason: "stop" }
+        }
+        fail Problem { message: "Unexpected conversation sequence." }
+    }
+}
+
+priv layer LlmClient.Fails: LlmClient {
+    fn complete(_cfg: Config, _history: Vec<str>) -> Reply fails { Problem } {
+        fail Problem { message: "offline" }
+    }
+}
+
+priv layer LlmClient.Repeats: LlmClient {
+    fn complete(_cfg: Config, history: Vec<str>) -> Reply {
+        Reply { stop_reason: "tool_use", calls: [
+            Invocation { index: 0, name: "ReadFile", id: "n${history.len()}", args: r#"{"path":"missing"}"# }
+        ] }
+    }
+}
+
+test "Anthropic groups result blocks in order and preserves history across turns" {
+    provide { OfflineTools, LlmClient.Script } {
+        let ui = console()
+        let cfg = demo_config(.Anthropic)
+        std.sys.write_text("note", "original\n")?
+        std.sys.Stdio.Capture.feed_text("y\ny\n")
+        let history: Vec<str> = []
+        turn(mut ui, cfg, mut history, "fix it")?
+        assert std.sys.Fs.read_text("note")? == "revised\n"
+        assert history.len() == 6
+        let body = request_body(cfg, history)
+        let doc = one_object(body)?
+        let messages = doc.field("messages")?
+        let first = messages.index(1)?
+        assert first.field("role")?.as_str()? == "assistant"
+        assert first.field("content")?.index(0)?.field("input")?.field("path")?.as_str()? == "note"
+        let results = messages.index(2)?.field("content")?
+        assert results.index(0)?.field("tool_use_id")?.as_str()? == "id1"
+        assert results.index(0)?.field("type")?.as_str()? == "tool_result"
+        assert !results.index(0)?.field("is_error")?.as_bool()?
+        assert results.index(1)?.field("tool_use_id")?.as_str()? == "id2"
+        assert results.index(1)?.field("is_error")?.as_bool()?
+        assert messages.index(4)?.field("content")?.index(0)?.field("tool_use_id")?.as_str()? == "id3"
+        turn(mut ui, cfg, mut history, "what did you change?")?
+        assert history.len() == 8 && history[7].contains("remembered")
+    }
+}
+
+test "OpenAI tool messages preserve IDs failures and serialized arguments" {
+    provide { OfflineTools, LlmClient.Script } {
+        let ui = console()
+        let cfg = demo_config(.OpenAI)
+        std.sys.write_text("note", "original")?
+        std.sys.Stdio.Capture.feed_text("y\ny\n")
+        let history: Vec<str> = []
+        turn(mut ui, cfg, mut history, "go")?
+        assert history.len() == 7 && history[6].contains("done")
+        let body = request_body(cfg, history)
+        let doc = one_object(body)?
+        let messages = doc.field("messages")?
+        assert messages.index(0)?.field("role")?.as_str()? == "system"
+        let first = messages.index(2)?.field("tool_calls")?.index(0)?
+        assert first.field("function")?.field("arguments")?.as_str()? == r#"{"path":"note"}"#
+        assert messages.index(3)?.field("role")?.as_str()? == "tool"
+        assert messages.index(3)?.field("tool_call_id")?.as_str()? == "id1"
+        assert messages.index(4)?.field("tool_call_id")?.as_str()? == "id2"
+        assert messages.index(4)?.field("content")?.as_str()?.starts_with("Error:")
+        assert messages.index(6)?.field("tool_call_id")?.as_str()? == "id3"
+        assert std.sys.Fs.read_text("note")? == "revised"
+    }
+}
+
+test "Provider failures leave prior complete messages intact" {
+    provide { OfflineTools, LlmClient.Fails } {
+        let ui = console()
+        let history: Vec<str> = [user_message("earlier")]
+        assert (try turn(mut ui, demo_config(.Anthropic), mut history, "not delivered")).is_err()
+        assert history.len() == 1 && history[0].contains("earlier")
+    }
+}
+
+test "A runaway model cannot exceed the per-turn round budget" {
+    provide { OfflineTools, LlmClient.Repeats } {
+        let ui = console()
+        let history: Vec<str> = []
+        assert (try turn(mut ui, demo_config(.OpenAI), mut history, "again")).is_err()
+        assert history.len() == 33
+        assert history[32].contains("not found")
+    }
+}

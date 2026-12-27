@@ -70,7 +70,7 @@ priv fn request_body(cfg: Config, history: Vec<str>) -> str {
 
 priv struct StreamState {
     reply: Reply = Reply {}
-    event: str = ""
+    parser: http.SseParser = http.SseParser.new()
     done: bool = false
 }
 
@@ -181,41 +181,23 @@ priv fn dispatch_event(mut state: StreamState, provider: Provider, data: str)
     else { openai_event(mut state, doc)? }
 }
 
-priv fn sse_line(mut state: StreamState, provider: Provider, line: str)
+// Let the HTTP package handle SSE framing across arbitrary pipe boundaries.
+// curl owns the actual connection and certificate verification.
+priv fn ingest(mut state: StreamState, provider: Provider, chunk: [u8])
     needs { std.sys.Stdio } fails { Problem, std.json.Bad } {
-    if line.is_empty() {
-        if !state.event.is_empty() {
-            let data = std.mem.take(mut state.event)
-            dispatch_event(mut state, provider, data)?
+    let at: u64 = 0
+    loop {
+        let next = state.parser.step(chunk, mut at) catch {
+            http.BadReply { .. } => fail Problem { message: "Invalid or oversized SSE event." }
         }
-    } else if line.starts_with("data:") {
-        if !state.event.is_empty() { state.event.push("\n") }
-        let offset: u64 = if line.starts_with("data: ") { 6 } else { 5 }
-        state.event.push(line[offset..])
-        if state.event.len() > 1_048_576 { fail Problem { message: "SSE event exceeds 1 MiB." } }
+        let .Some(event) = next else { break }
+        if !event.data.is_empty() { dispatch_event(mut state, provider, event.data)? }
     }
-}
-
-// Scan only new bytes. Keep incomplete lines as bytes until the next read so
-// a transport split in the middle of a UTF-8 scalar never corrupts text.
-priv fn sse_lines(mut state: StreamState, provider: Provider, mut buf: std.bytes.Bytes, from: u64)
-    needs { std.sys.Stdio } fails { Problem, std.json.Bad } {
-    let start: u64 = 0
-    for i in from..buf.len() {
-        if buf.view_of()[i] != '\n' { continue }
-        let end = if i > start && buf.view_of()[i - 1] == '\r' { i - 1 } else { i }
-        let line = buf.to_str_range(start, end) catch {
-            std.Malformed { .. } => fail Problem { message: "Invalid UTF-8 in SSE stream." }
-        }
-        sse_line(mut state, provider, line)?
-        start = i + 1
-    }
-    if start > 0 { buf.consume(start) }
-    if buf.len() > 1_048_576 { fail Problem { message: "SSE line exceeds 1 MiB." } }
 }
 
 priv fn finish_reply(move state: StreamState, provider: Provider) -> Reply fails { Problem } {
-    if !state.event.is_empty() || (provider is .Anthropic && !state.done) || state.reply.stop_reason.is_empty() {
+    if state.parser.has_data || !state.parser.line.is_empty() || state.reply.stop_reason.is_empty()
+        || (!state.done && (provider is .Anthropic || !state.reply.calls.is_empty())) {
         fail Problem { message: "Incomplete SSE response. No tools from this response were run." }
     }
     let reply = move state.reply
@@ -273,14 +255,13 @@ priv fn exchange(mut child: std.sys.IoChild, provider: Provider, input: str)
     let buf = std.bytes.Bytes.new()
     let total: u64 = 0
     loop {
-        let start = buf.len()
+        buf.clear()
         let count = child.read_stdout_some(mut buf)?
         if count == 0 { break }
         total += count
         if total > 16_777_216 { fail Problem { message: "Response exceeds 16 MiB." } }
-        sse_lines(mut state, provider, mut buf, start)?
+        ingest(mut state, provider, buf)?
     }
-    if !buf.is_empty() { fail Problem { message: "Incomplete SSE line." } }
     state
 }
 

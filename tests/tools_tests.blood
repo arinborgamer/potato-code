@@ -1,0 +1,232 @@
+namespace potato_code
+
+priv layer Shell.Fixture: Shell {
+    fn run(command: str) -> ShellResult fails { Problem } {
+        if command == "exit 7" { return ShellResult { status: .Code(7), text: "fixture stderr" } }
+        if command == "timeout" { fail Problem { message: "Bash timed out." } }
+        ShellResult { status: .Code(0), text: "ran $command" }
+    }
+}
+
+priv bundle OfflineTools = { std.sys.MemFs, std.sys.Stdio.Capture, Shell.Fixture }
+
+priv fn console() -> Console { Console { input: std.bytes.Bytes.new() } }
+
+test "ReadFile honors inclusive one-based CRLF ranges and Unicode" {
+    provide { OfflineTools } {
+        let ui = console()
+        std.sys.write_text("note.txt", "alpha\r\nβeta\r\nthird\r\nfourth")?
+        let read = execute(mut ui, "ReadFile", r#"{"path":"note.txt","start_line":2,"end_line":3}"#)
+        assert !read.failed
+        assert read.text == "2\tβeta\n3\tthird\n"
+        assert !std.sys.Stdio.Capture.stdout_text()?.contains("[y/n/always]")
+    }
+}
+
+test "ReadFile reports missing files invalid ranges and bad UTF-8" {
+    provide { OfflineTools } {
+        let ui = console()
+        std.sys.write_text("here", "ok")?
+        std.sys.Fs.write("binary", b"\xff")?
+        let missing = execute(mut ui, "ReadFile", r#"{"path":"absent"}"#)
+        assert missing.failed && missing.text.contains("not found")
+        assert execute(mut ui, "ReadFile", r#"{"path":"here","start_line":0}"#).failed
+        assert execute(mut ui, "ReadFile", r#"{"path":"here","start_line":2,"end_line":1}"#).failed
+        assert execute(mut ui, "ReadFile", r#"{"path":"here","start_line":2}"#).failed
+        assert execute(mut ui, "ReadFile", r#"{"path":"binary"}"#).failed
+        assert execute(mut ui, "ReadFile", r#"{"path":"here","end_line":90}"#).text == "1\tok\n"
+    }
+}
+
+test "Grep matches regular expressions recursively and skips secrets" {
+    provide { OfflineTools } {
+        let ui = console()
+        std.sys.Fs.make_dir_all("pkg/sub")?
+        std.sys.write_text("pkg/a.txt", "no\nitem 73\n")?
+        std.sys.write_text("pkg/sub/b.txt", "item 5\nitem x")?
+        std.sys.write_text("pkg/.env", "item 999")?
+        let hits = execute(mut ui, "Grep", r#"{"pattern":"^item [0-9]+$","path":"pkg"}"#)
+        assert !hits.failed
+        assert hits.text.contains("a.txt:2:item 73")
+        assert hits.text.contains("b.txt:1:item 5")
+        assert !hits.text.contains("item 999")
+        assert !hits.text.contains("item x")
+        assert execute(mut ui, "Grep", r#"{"path":"pkg/a.txt","pattern":"absent"}"#).text == "No matches.\n"
+        assert execute(mut ui, "Grep", r#"{"path":"pkg","pattern":"["}"#).failed
+        assert execute(mut ui, "Grep", r#"{"path":"missing","pattern":"item"}"#).failed
+    }
+}
+
+test "EditFile previews an exact replacement before asking and writes on y" {
+    provide { OfflineTools } {
+        let ui = console()
+        ui.color = true
+        std.sys.write_text("f", "a\nold\ntrailer\n")?
+        std.sys.Stdio.Capture.feed_text("y\n")
+        let r = execute(mut ui, "EditFile", r#"{"path":"f","old_str":"old","new_str":"new\nlines"}"#)
+        assert !r.failed
+        assert std.sys.Fs.read_text("f")? == "a\nnew\nlines\ntrailer\n"
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert out.contains("\x1b[2m")
+        assert out.contains("\x1b[31m  - old")
+        assert out.contains("\x1b[32m  + lines")
+        assert out.find("+ new")? < out.find("[y/n/always]")?
+        assert !ui.allow_edit
+    }
+}
+
+test "Missing non-creation target absent match and overlapping matches preserve the file" {
+    provide { OfflineTools } {
+        let ui = console()
+        std.sys.write_text("f", "banana")?
+        assert execute(mut ui, "EditFile", r#"{"path":"lost","old_str":"a","new_str":"b"}"#).failed
+        assert execute(mut ui, "EditFile", r#"{"path":"f","old_str":"z","new_str":"b"}"#).failed
+        assert execute(mut ui, "EditFile", r#"{"path":"f","old_str":"ana","new_str":"b"}"#).failed
+        assert execute(mut ui, "EditFile", r#"{"path":"f","old_str":"","new_str":"b"}"#).failed
+        assert !std.sys.Stdio.Capture.stdout_text()?.contains("[y/n/always]")
+        assert std.sys.Fs.read_text("f")? == "banana"
+    }
+}
+
+test "Empty old_str creates a new file only after permission" {
+    provide { OfflineTools } {
+        let ui = console()
+        let args = r#"{"path":"new","old_str":"","new_str":"résumé\n"}"#
+        std.sys.Stdio.Capture.feed_text("n\ny\n")
+        assert execute(mut ui, "EditFile", args).failed
+        assert !std.sys.Fs.exists("new")?
+        assert !execute(mut ui, "EditFile", args).failed
+        assert std.sys.Fs.read_text("new")? == "résumé\n"
+        assert execute(mut ui, "EditFile", args).failed
+    }
+}
+
+test "Always approval is session-local and per tool" {
+    provide { OfflineTools } {
+        let ui = console()
+        std.sys.write_text("a", "one")?
+        std.sys.Stdio.Capture.feed_text("always\r\nn\r\n")
+        assert !execute(mut ui, "EditFile", r#"{"path":"a","old_str":"one","new_str":"two"}"#).failed
+        assert !execute(mut ui, "EditFile", r#"{"path":"a","old_str":"two","new_str":"three"}"#).failed
+        assert std.sys.Fs.read_text("a")? == "three"
+        assert execute(mut ui, "Bash", r#"{"command":"echo no"}"#).failed
+        assert ui.allow_edit && !ui.allow_bash
+        let fresh = console()
+        assert execute(mut fresh, "EditFile", r#"{"path":"a","old_str":"three","new_str":"four"}"#).failed
+        assert std.sys.Fs.read_text("a")? == "three"
+    }
+}
+
+test "Bash reports exit code output and execution failures" {
+    provide { OfflineTools } {
+        let ui = console()
+        std.sys.Stdio.Capture.feed_text("always\n")
+        let ok = execute(mut ui, "Bash", r#"{"command":"echo ok"}"#)
+        assert !ok.failed && ok.text == "exit 0\nran echo ok"
+        let err = execute(mut ui, "Bash", r#"{"command":"exit 7"}"#)
+        assert err.failed && err.text == "exit 7\nfixture stderr"
+        assert execute(mut ui, "Bash", r#"{"command":"timeout"}"#).failed
+        assert ui.allow_bash && !ui.allow_edit
+    }
+}
+
+test "Unknown input and EOF cannot approve a shell command" {
+    provide { OfflineTools } {
+        let ui = console()
+        std.sys.Stdio.Capture.feed_text("maybe\n\nn\n")
+        for _ in 0..4 {
+            let r = execute(mut ui, "Bash", r#"{"command":"echo never"}"#)
+            assert r.failed && r.text.contains("denied")
+        }
+    }
+}
+
+test "Bad tool JSON and extra or duplicate parameters cannot reach approval" {
+    provide { OfflineTools } {
+        let ui = console()
+        for input in ["{", "null", "[]", "{}", r#"{"command":"x"}{}"#, r#"{"command":"x","command":"y"}"#,
+            r#"{"command":"x","extra":true}"#, r#"{"command":false}"#, r#"{"command":"a\u0000b"}"#] {
+            assert execute(mut ui, "Bash", input).failed
+        }
+        assert execute(mut ui, "Other", r#"{"path":"f"}"#).failed
+        assert execute(mut ui, "ReadFile", r#"{"path":"f","start_line":-1}"#).failed
+        assert !std.sys.Stdio.Capture.stdout_text()?.contains("[y/n/always]")
+    }
+}
+
+test "File tools reject traversal links and protected paths" {
+    provide { OfflineTools } {
+        let ui = console()
+        std.sys.write_text("safe", "text")?
+        std.sys.write_text(".env", "private")?
+        std.sys.Fs.symlink("safe", "link")?
+        for p in ["../safe", "dir/../safe", "/safe", "C:\\safe", "file:stream", ".env", ".git/config", "link", "NUL"] {
+            let r = execute(mut ui, "ReadFile", "{\"path\":${quote(p)}}")
+            assert r.failed
+        }
+    }
+}
+
+test "Terminal content cannot inject control sequences or extra header lines" {
+    provide { std.sys.Stdio.Capture } {
+        let ui = console()
+        header(ui, "Bash", "first\nsecond\x1b[2J\r")?
+        stream_text("\x1b[31mred\n中文")?
+        let text = std.sys.Stdio.Capture.stdout_text()?
+        assert !text.contains("\x1b") && !text.contains("\r")
+        assert text.contains("first\\nsecond")
+        assert text.contains("red\n中文")
+    }
+}
+
+test "Windows regression permits normal com and lpt stems but blocks devices" {
+    provide { OfflineTools } {
+        let ui = console()
+        std.sys.write_text("comp.ts", "marker")?
+        std.sys.write_text("lptx.txt", "marker")?
+        let matched = execute(mut ui, "Grep", r#"{"pattern":"marker","path":"."}"#)
+        assert matched.text.contains("comp.ts:1:marker")
+        assert !execute(mut ui, "ReadFile", r#"{"path":"lptx.txt"}"#).failed
+        for path in ["COM1", "lpt2.txt", "NUL", "COM¹"] {
+            assert forbidden_leaf(path)
+        }
+    }
+}
+
+test "Windows regression edits preserve CRLF across multiline matches and insertions" {
+    provide { OfflineTools } {
+        let ui = console()
+        std.sys.write_text("f", "one\r\ntwo\r\nthree\r\n")?
+        std.sys.Stdio.Capture.feed_text("always\n")
+        let first = execute(mut ui, "EditFile", r#"{"path":"f","old_str":"one\ntwo","new_str":"1\n2"}"#)
+        assert !first.failed
+        assert std.sys.Fs.read_text("f")? == "1\r\n2\r\nthree\r\n"
+        let second = execute(mut ui, "EditFile", r#"{"path":"f","old_str":"three","new_str":"3\n4"}"#)
+        assert !second.failed
+        assert std.sys.Fs.read_text("f")? == "1\r\n2\r\n3\r\n4\r\n"
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("CRLF")
+    }
+}
+
+test "Windows regression explicit newline conversions are visible before approval" {
+    provide { OfflineTools } {
+        let ui = console()
+        std.sys.write_text("f", "line\r\n")?
+        std.sys.Stdio.Capture.feed_text("y\n")
+        let result = execute(mut ui, "EditFile", r#"{"path":"f","old_str":"line\r\n","new_str":"line\n"}"#)
+        assert !result.failed && std.sys.Fs.read_text("f")? == "line\n"
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert out.contains("CRLF") && out.contains("LF")
+    }
+}
+
+test "A newline at the end of an oversized read does not defeat the input limit" {
+    provide { std.sys.Stdio.Capture } {
+        let ui = console()
+        let big = "a"
+        for _ in 0..18 { big = "$big$big" }
+        ui.input.push_str(big)
+        std.sys.Stdio.Capture.feed_text("X\n")
+        assert (try read_line(mut ui)).is_err()
+    }
+}

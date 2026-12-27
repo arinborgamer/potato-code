@@ -1,0 +1,309 @@
+#Requires -Version 7.2
+# Run the compiled client against a disposable, loopback-only SSE server.
+[CmdletBinding()]
+param([string]$Binary = (Join-Path $PSScriptRoot '..\potato-code.exe'))
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$exe = (Resolve-Path -LiteralPath $Binary).Path
+$utf8 = [Text.UTF8Encoding]::new($false, $true)
+$root = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+$dir = Join-Path $root ('potato-smoke-' + [Guid]::NewGuid().ToString('N'))
+$note = Join-Path $dir 'test file.txt'
+$timeout = [TimeSpan]::FromSeconds(15)
+
+function Confirm-Result([bool]$Ok, [string]$Message) {
+    if (!$Ok) { throw "Assertion failed: $Message" }
+}
+
+function ConvertTo-WireJson($Value) {
+    ConvertTo-Json -InputObject $Value -Compress -Depth 20
+}
+
+function Start-Client([string[]]$Options, [string[]]$Lines, [bool]$WithKeys = $true) {
+    $info = [Diagnostics.ProcessStartInfo]::new($exe)
+    $info.WorkingDirectory = $dir
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.StandardOutputEncoding = $utf8
+    $info.StandardErrorEncoding = $utf8
+    $info.StandardInputEncoding = $utf8
+    foreach ($value in $Options) { $info.ArgumentList.Add($value) }
+    $info.Environment['NO_PROXY'] = '*'
+    $info.Environment['ANTHROPIC_API_KEY'] = if ($WithKeys) { 'fixture-claude' } else { '' }
+    $info.Environment['OPENAI_API_KEY'] = if ($WithKeys) { 'fixture-openai' } else { '' }
+    $p = [Diagnostics.Process]::Start($info)
+    try {
+        foreach ($line in $Lines) { $p.StandardInput.WriteLine($line) }
+        $p.StandardInput.Close()
+        return $p
+    } catch {
+        Stop-Client $p
+        throw
+    }
+}
+
+function Stop-Client([Diagnostics.Process]$Process) {
+    if (!$Process.HasExited) { $Process.Kill($true); $Process.WaitForExit() }
+    $Process.Dispose()
+}
+
+function Read-Result([Diagnostics.Process]$Client) {
+    $out = $Client.StandardOutput.ReadToEndAsync()
+    $err = $Client.StandardError.ReadToEndAsync()
+    if (!$Client.WaitForExit(15000)) { throw 'CLI did not exit within 15 seconds' }
+    [pscustomobject]@{ Code = $Client.ExitCode; Text = $out.GetAwaiter().GetResult(); ErrorText = $err.GetAwaiter().GetResult() }
+}
+
+function Test-Invocation([string[]]$Options, [int]$Code, [string]$Expected, [string[]]$Lines = @()) {
+    $client = Start-Client $Options $Lines $false
+    try {
+        $r = Read-Result $client
+        Confirm-Result ($r.Code -eq $Code) "exit code for $Options was $($r.Code)"
+        Confirm-Result (($r.Text + $r.ErrorText).Contains($Expected)) "missing $Expected for $Options"
+        Write-Host "PASS  $Options  (exit $Code)"
+    } finally { Stop-Client $client }
+}
+
+function Receive-Request($Listener, $Client) {
+    $accept = $Listener.AcceptTcpClientAsync()
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while (!$accept.Wait(50)) {
+        if ($Client.HasExited) {
+            $r = Read-Result $Client
+            throw "CLI exited before request ($($r.Code)): $($r.ErrorText) $($r.Text)"
+        }
+        if ($watch.Elapsed -gt $timeout) { throw 'No HTTP request received within 15 seconds' }
+    }
+    $socket = $accept.GetAwaiter().GetResult()
+    try {
+        $socket.NoDelay = $true
+        $stream = $socket.GetStream()
+        $stream.ReadTimeout = 10000
+        $stream.WriteTimeout = 10000
+        $head = [Text.StringBuilder]::new()
+        while ($head.Length -lt 32768) {
+            $b = $stream.ReadByte()
+            if ($b -lt 0) { throw 'Truncated HTTP header' }
+            [void]$head.Append([char]$b)
+            if ($b -eq 10 -and $head.ToString().EndsWith("`r`n`r`n")) { break }
+        }
+        $headers = $head.ToString()
+        if ($headers -notmatch '(?im)^Content-Length:\s*(\d+)') { throw 'Expected Content-Length' }
+        $length = [int]$Matches[1]
+        Confirm-Result ($length -gt 0 -and $length -lt 65536) 'unexpected request size'
+        if ($headers -match '(?i)Expect: 100-continue') { Send-Bytes $stream "HTTP/1.1 100 Continue`r`n`r`n" }
+        $bytes = [byte[]]::new($length)
+        $pos = 0
+        while ($pos -lt $length) {
+            $read = $stream.Read($bytes, $pos, $length - $pos)
+            if ($read -le 0) { throw 'Truncated request body' }
+            $pos += $read
+        }
+        $body = ConvertFrom-Json -InputObject $utf8.GetString($bytes) -Depth 30
+        [pscustomobject]@{ Socket = $socket; Stream = $stream; Headers = $headers; Body = $body }
+    } catch {
+        $socket.Dispose()
+        throw
+    }
+}
+
+function Send-Bytes($Stream, [string]$Text) {
+    $bytes = $utf8.GetBytes($Text)
+    $Stream.Write($bytes, 0, $bytes.Length)
+    $Stream.Flush()
+}
+
+function Send-Event($Connection, $Data) {
+    $text = if ($Data -is [string]) { $Data } else { ConvertTo-WireJson $Data }
+    Send-Bytes $Connection.Stream "data: $text`r`n`r`n"
+}
+
+function Start-Response($Connection) {
+    Send-Bytes $Connection.Stream "HTTP/1.1 200 OK`r`nContent-Type: text/event-stream`r`nConnection: close`r`n`r`n: heartbeat`r`n`r`n"
+}
+
+function Send-Text($Connection, [bool]$Claude, [string]$Text) {
+    if ($Claude) {
+        Send-Event $Connection @{type='message_start';message=@{}}
+        Send-Event $Connection @{type='content_block_start';index=0;content_block=@{type='text';text=''}}
+        Send-Event $Connection @{type='content_block_delta';index=0;delta=@{type='text_delta';text=$Text}}
+        Send-Event $Connection @{type='content_block_stop';index=0}
+    } else {
+        Send-Event $Connection @{choices=@(@{index=0;delta=@{content=$Text}})}
+    }
+}
+
+function Send-Call($Connection, [bool]$Claude, [int]$Index, [string]$Name, $Arguments) {
+    $id = "req_$Index"
+    $json = ConvertTo-WireJson $Arguments
+    $half = [Math]::Floor($json.Length / 2)
+    $parts = @($json.Substring(0, $half), $json.Substring($half))
+    if ($Claude) {
+        Send-Event $Connection @{type='content_block_start';index=($Index+1);content_block=@{type='tool_use';id=$id;name=$Name;input=@{}}}
+        foreach ($part in $parts) {
+            Send-Event $Connection @{type='content_block_delta';index=($Index+1);delta=@{type='input_json_delta';partial_json=$part}}
+        }
+        Send-Event $Connection @{type='content_block_stop';index=($Index+1)}
+    } else {
+        $first = @{index=$Index;id=$id;type='function';function=@{name=$Name;arguments=$parts[0]}}
+        $second = @{index=$Index;function=@{arguments=$parts[1]}}
+        foreach ($call in @($first, $second)) {
+            Send-Event $Connection @{choices=@(@{index=0;delta=@{tool_calls=@($call)}})}
+        }
+    }
+}
+
+function Complete-Response($Connection, [bool]$Claude, [bool]$Tools) {
+    if ($Claude) {
+        $reason = if ($Tools) { 'tool_use' } else { 'end_turn' }
+        Send-Event $Connection @{type='message_delta';delta=@{stop_reason=$reason}}
+        Send-Event $Connection @{type='message_stop'}
+    } else {
+        $reason = if ($Tools) { 'tool_calls' } else { 'stop' }
+        Send-Event $Connection @{choices=@(@{index=0;delta=@{};finish_reason=$reason})}
+        Send-Event $Connection '[DONE]'
+    }
+    $Connection.Socket.Dispose()
+}
+
+function Confirm-Request($Request, [string]$Provider) {
+    $api = if ($Provider -eq 'anthropic') { 'messages' } else { 'chat/completions' }
+    Confirm-Result ($Request.Headers.StartsWith("POST /v1/$api HTTP/")) "$Provider request path"
+    Confirm-Result ($Request.Body.model -ceq 'fixture-model') 'model not forwarded'
+    Confirm-Result ($Request.Body.stream -and $Request.Body.tools.Count -eq 4) 'expected streaming and four schemas'
+    if ($Provider -eq 'anthropic') {
+        Confirm-Result ($Request.Headers -match '(?im)^x-api-key: fixture-claude\r?$') 'missing Anthropic auth'
+        Confirm-Result ($Request.Headers -match '(?im)^anthropic-version: 2023-06-01\r?$') 'missing API version'
+    } elseif ($Provider -eq 'openai') {
+        Confirm-Result ($Request.Headers -match '(?im)^authorization: Bearer fixture-openai\r?$') 'missing OpenAI auth'
+    } else {
+        Confirm-Result ($Request.Headers -notmatch '(?im)^(authorization|x-api-key):') 'credentials leaked to Ollama'
+    }
+}
+
+function Test-Conversation([string]$Provider, [bool]$Allow) {
+    $claude = $Provider -eq 'anthropic'
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $url = 'http://127.0.0.1:' + $listener.LocalEndpoint.Port
+    if (!$claude) { $url += '/v1/' }
+    $original = "first`r`nalpha`r`nlast`r`n"
+    [IO.File]::WriteAllText($note, $original, $utf8)
+    $prompt = 'Check "test file.txt" and C:\demo\雪. $5'
+    $answer = if ($Allow) { 'y' } else { 'n' }
+    $opts = @('--provider', $Provider, '--model', 'fixture-model', '--base-url', $url, '--color')
+    $client = Start-Client $opts @($prompt, $answer, $answer, '/quit')
+    $first = $null
+    $second = $null
+    try {
+        $first = Receive-Request $listener $client
+        Confirm-Request $first $Provider
+        Confirm-Result ($first.Body.messages[-1].content -ceq $prompt) 'input escaped incorrectly'
+        $title = $client.StandardOutput.ReadLineAsync().WaitAsync($timeout).GetAwaiter().GetResult()
+        Confirm-Result ($title.Contains('Potato Code')) 'missing title'
+        Start-Response $first
+        Send-Text $first $claude "Live 🥔 $Provider`n"
+        # The server cannot send the tool calls until text has reached the client.
+        $live = $client.StandardOutput.ReadLineAsync().WaitAsync($timeout).GetAwaiter().GetResult()
+        Confirm-Result ($live -ceq "Live 🥔 $Provider") "streamed text not received before EOF ($live)"
+        Send-Call $first $claude 0 ReadFile @{path='test file.txt';start_line=2;end_line=2}
+        Send-Call $first $claude 1 Grep @{pattern='^alp[a-z]+$';path='.'}
+        Send-Call $first $claude 2 EditFile @{path='test file.txt';old_str='alpha';new_str='bravo'}
+        $command = 'test -z "$OPENAI_API_KEY$ANTHROPIC_API_KEY" || exit 9; printf "hello\n"; printf "warning\n" >&2; exit 7'
+        Send-Call $first $claude 3 Bash @{command=$command}
+        Complete-Response $first $claude $true
+
+        $second = Receive-Request $listener $client
+        Confirm-Request $second $Provider
+        $messages = $second.Body.messages
+        if ($claude) {
+            Confirm-Result ($messages.Count -eq 3 -and $messages[1].content.Count -eq 5) 'Claude history'
+            $results = $messages[-1].content
+            Confirm-Result ($results.Count -eq 4 -and $results[3].is_error) 'Claude result count or error marker'
+            $ids = $results.tool_use_id
+        } else {
+            Confirm-Result ($messages.Count -eq 7 -and $messages[2].tool_calls.Count -eq 4) 'OpenAI history'
+            $results = $messages[3..6]
+            $ids = $results.tool_call_id
+        }
+        Confirm-Result (($ids -join ',') -ceq 'req_0,req_1,req_2,req_3') 'ID correlation'
+        Confirm-Result ($results[0].content -ceq "2`talpha`n") "read: $($results[0].content)"
+        Confirm-Result ($results[1].content.Contains('test file.txt:2:alpha')) "search: $($results[1].content)"
+        $disk = [IO.File]::ReadAllText($note, $utf8)
+        if ($Allow) {
+            Confirm-Result ($disk -ceq $original.Replace('alpha', 'bravo')) "write: $($results[2].content)"
+            Confirm-Result ($results[3].content -match '(?s)exit 7.*hello.*warning') "Bash: $($results[3].content)"
+        } else {
+            Confirm-Result ($disk -ceq $original) 'denied write modified disk'
+            Confirm-Result ($results[2].content.Contains('denied') -and $results[3].content.Contains('denied')) 'denied tools'
+        }
+        Start-Response $second
+        Send-Text $second $claude 'fixture done'
+        Complete-Response $second $claude $false
+        $r = Read-Result $client
+        Confirm-Result ($r.Code -eq 0 -and $r.Text.Contains('fixture done')) "completion: $($r.ErrorText)"
+        Confirm-Result ($r.Text.Contains("`e[2m") -and $r.Text.Contains("`e[31m") -and $r.Text.Contains("`e[32m")) 'ANSI styles'
+        Confirm-Result (([regex]::Matches($r.Text,'\[y/n/always\]')).Count -eq 2) 'expected exactly two approvals'
+        Confirm-Result (($r.Text + $r.ErrorText) -notmatch 'fixture-(claude|openai)') 'key in output'
+        Write-Host "PASS  $Provider  live streaming, JSON, four tools, approvals=$answer, final response"
+    } finally {
+        if ($first) { $first.Socket.Dispose() }
+        if ($second) { $second.Socket.Dispose() }
+        $listener.Stop()
+        Stop-Client $client
+    }
+}
+
+function Test-BrokenResponse([string]$Failure) {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $url = 'http://127.0.0.1:' + $listener.LocalEndpoint.Port
+    [IO.File]::WriteAllText($note, 'untouched', $utf8)
+    $client = Start-Client @('--base-url', $url) @('test', 'always', '/quit')
+    $req = $null
+    try {
+        $req = Receive-Request $listener $client
+        if ($Failure -eq '401') {
+            Send-Bytes $req.Stream "HTTP/1.1 401 Unauthorized`r`nContent-Length: 0`r`nConnection: close`r`n`r`n"
+            $expected = 'HTTP 401'
+        } else {
+            Start-Response $req
+            Send-Call $req $true 0 EditFile @{path='test file.txt';old_str='untouched';new_str='oops'}
+            Send-Event $req @{type='message_delta';delta=@{stop_reason='tool_use'}}
+            $expected = 'Incomplete SSE'
+        }
+        $req.Socket.Dispose()
+        $r = Read-Result $client
+        Confirm-Result ($r.Code -eq 1 -and $r.ErrorText.Contains($expected)) "expected $expected, got $($r.ErrorText)"
+        Confirm-Result ([IO.File]::ReadAllText($note) -ceq 'untouched') 'incomplete stream applied an edit'
+        Write-Host "PASS  $Failure  no actions after failure"
+    } finally {
+        if ($req) { $req.Socket.Dispose() }
+        $listener.Stop()
+        Stop-Client $client
+    }
+}
+
+[void][IO.Directory]::CreateDirectory($dir)
+try {
+    Test-Invocation @('--version') 0 '0.1.0'
+    Test-Invocation @('--help') 0 '--base-url'
+    Test-Invocation @('--provider','invalid') 2 'Choose --provider'
+    Test-Invocation @('--provider','openai') 2 'OPENAI_API_KEY'
+    Test-Invocation @('--provider','anthropic') 2 'ANTHROPIC_API_KEY'
+    Test-Invocation @('--provider','ollama','--no-color') 0 'Cleared conversation' @('/help','/clear','/quit')
+    Test-Conversation anthropic $true
+    Test-Conversation openai $true
+    Test-Conversation ollama $true
+    Test-Conversation anthropic $false
+    Test-BrokenResponse '401'
+    Test-BrokenResponse 'truncated stream'
+} finally {
+    # Only the one fixture and its now-empty parent belong to this test.
+    if ([IO.File]::Exists($note)) { [IO.File]::Delete($note) }
+    [IO.Directory]::Delete($dir, $false)
+}
