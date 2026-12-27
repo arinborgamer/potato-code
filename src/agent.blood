@@ -1,0 +1,88 @@
+namespace potato_code
+
+priv const MAX_ROUNDS: u64 = 16
+
+priv fn user_message(prompt: str) -> str {
+    "{\"role\":\"user\",\"content\":${quote(prompt)}}"
+}
+
+priv fn assistant_message(provider: Provider, reply: Reply) -> str {
+    let text = quote(reply.text)
+    if reply.calls.is_empty() { return "{\"role\":\"assistant\",\"content\":$text}" }
+    let parts: Vec<str> = []
+    if provider is .Anthropic && !reply.text.is_empty() {
+        parts.push("{\"type\":\"text\",\"text\":$text}")
+    }
+    for call in reply.calls {
+        let id = quote(call.id)
+        let name = quote(call.name)
+        if provider is .Anthropic {
+            // finish_reply validated a single complete object before any call ran.
+            parts.push("{\"type\":\"tool_use\",\"id\":$id,\"name\":$name,\"input\":${call.args}}")
+        } else {
+            let args = quote(call.args)
+            parts.push("{\"type\":\"function\",\"id\":$id,\"function\":{\"name\":$name,\"arguments\":$args}}")
+        }
+    }
+    let array = std.text.join(parts, ",")
+    if provider is .Anthropic { return "{\"role\":\"assistant\",\"content\":[$array]}" }
+    "{\"role\":\"assistant\",\"content\":$text,\"tool_calls\":[$array]}"
+}
+
+priv fn tool_message(provider: Provider, id: str, result: ToolResult) -> str {
+    let ref_id = quote(id)
+    let text = quote(result.text)
+    if provider is .Anthropic {
+        return "{\"type\":\"tool_result\",\"tool_use_id\":$ref_id,\"content\":$text,\"is_error\":${result.failed}}"
+    }
+    let content = if result.failed { quote("Error: ${result.text}") } else { text }
+    "{\"role\":\"tool\",\"tool_call_id\":$ref_id,\"content\":$content}"
+}
+
+priv fn respond(mut ui: Console, provider: Provider, mut history: Vec<str>, calls: Vec<Invocation>)
+    needs { std.sys.Fs, std.sys.Stdio, Shell } fails { Problem } {
+    let results: Vec<str> = []
+    for call in calls {
+        let result = execute(mut ui, call.name, call.args)
+        let summary = if result.failed { visible(limit_result(result.text), false) }
+            else if call.name == "EditFile" { visible(result.text, false) }
+            else { "${result.text.len()} bytes returned" }
+        let style = if result.failed { "31" } else { "2" }
+        output(paint(ui.color, style, "    $summary\n"))?
+        let message = tool_message(provider, call.id, result)
+        if provider is .Anthropic { results.push(move message) }
+        else { history.push(move message) }
+    }
+    if provider is .Anthropic {
+        let array = std.text.join(results, ",")
+        history.push("{\"role\":\"user\",\"content\":[$array]}")
+    }
+}
+
+priv fn turn(mut ui: Console, cfg: Config, mut history: Vec<str>, prompt: str)
+    needs { LlmClient, std.sys.Fs, std.sys.Stdio, Shell } fails { Problem } {
+    let before = history.len()
+    history.push(user_message(prompt))
+    let rounds: u64 = 0
+    while rounds <= MAX_ROUNDS {
+        let reply = LlmClient.complete(cfg, history) catch {
+            err => {
+                // Discard an unanswered prompt, but preserve results of completed actions.
+                if rounds == 0 { history.truncate(before) }
+                fail err
+            }
+        }
+        if !reply.text.is_empty() && !reply.text.ends_with("\n") { output("\n")? }
+        if reply.stop_reason != "tool_use" {
+            if reply.text.is_empty() { fail Problem { message: "The provider returned no answer." } }
+            history.push(assistant_message(cfg.provider, reply))
+            return
+        }
+        if rounds == MAX_ROUNDS { break }
+        if reply.calls.is_empty() { fail Problem { message: "Provider requested tools without arguments." } }
+        history.push(assistant_message(cfg.provider, reply))
+        respond(mut ui, cfg.provider, mut history, reply.calls)?
+        rounds += 1
+    }
+    fail Problem { message: "Stopped after $MAX_ROUNDS rounds of tools. Review the work before continuing." }
+}

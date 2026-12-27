@@ -1,0 +1,368 @@
+namespace potato_code
+
+/// Files are accessed through the std.sys.Fs service (SystemFs or MemFs).
+pub enum ToolCall {
+    ReadFile(str, u64, u64)
+    EditFile(str, str, str)
+    Grep(str, str)
+    Bash(str)
+}
+
+priv struct ToolResult {
+    text: str
+    failed: bool = false
+}
+
+priv const FILE_LIMIT: u64 = 2_097_152
+priv const RESULT_LIMIT: u64 = 32_768
+
+priv fn rejected(reason: str) -> ToolResult {
+    ToolResult { text: reason.clone(), failed: true }
+}
+
+priv fn one_object(raw: str) -> std.json.Cursor fails { Problem, std.json.Bad } {
+    let parser = std.json.Cursor.new(raw)
+    parser.skip_value()?
+    let doc = std.json.Cursor.new(raw)
+    if !parser.at_end() || !(doc.kind()? is .Object) {
+        fail Problem { message: "Expected a single JSON object." }
+    }
+    doc
+}
+
+priv fn parse_tool(name: str, raw: str) -> ToolCall fails { Problem, std.json.Bad } {
+    let obj = one_object(raw)?
+    let scan = obj
+    let seen: Vec<str> = []
+    while scan.next_field()? is .Some(pair) {
+        let key = std.text.from_utf8_lossy(pair.key_raw)
+        if key.contains("\\") || seen.contains(key) || seen.len() >= 3 {
+            fail Problem { message: "Unexpected or duplicate argument." }
+        }
+        seen.push(move key)
+    }
+    if name == "Bash" && seen.len() == 1 {
+        return .Bash(obj.field("command")?.as_str()?)
+    }
+    let path = obj.field("path")?.as_str()?
+    if name == "ReadFile" {
+        for field in seen {
+            if field != "path" && field != "start_line" && field != "end_line" {
+                fail Problem { message: "Unknown ReadFile argument." }
+            }
+        }
+        return .ReadFile(move path, obj.u64_or("start_line", 1)?, obj.u64_or("end_line", 0)?)
+    }
+    if name == "EditFile" {
+        return .EditFile(move path, obj.field("old_str")?.as_str()?, obj.field("new_str")?.as_str()?)
+    }
+    if name == "Grep" && seen.len() == 2 {
+        return .Grep(obj.field("pattern")?.as_str()?, move path)
+    }
+    fail Problem { message: "Unknown tool or invalid arguments." }
+}
+
+priv fn allow(mut ui: Console, shell: bool) -> bool needs { std.sys.Stdio } fails { Problem } {
+    if (shell && ui.allow_bash) || (!shell && ui.allow_edit) { return true }
+    let label = if shell { "Bash" } else { "EditFile" }
+    output("  Allow $label? [y/n/always] (always = this tool for this session) ")?
+    let .Some(answer) = read_line(mut ui)? else { return false }
+    let choice = answer.trim().ascii_lower_str()
+    if choice == "always" {
+        if shell { ui.allow_bash = true } else { ui.allow_edit = true }
+        return true
+    }
+    choice == "y"
+}
+
+priv fn forbidden_leaf(name: str) -> bool {
+    let s = name.ascii_lower_str()
+    if s == ".git" || s == ".env" || s.starts_with(".env.") || s == ".ssh" || s == ".aws"
+        || s == ".gnupg" || s == ".npmrc" || s == ".netrc" || s == ".pypirc"
+        || s == "id_rsa" || s == "id_ed25519" || s.ends_with(".pem") || s.ends_with(".key") {
+        return true
+    }
+    if s.is_empty() || s.ends_with(".") || s.ends_with(" ") || s.contains(":")
+        || s.contains("/") || s.contains("\\") || visible(s, false) != s { return true }
+    let parts = s.split(".")
+    let stem = parts[0].trim()
+    stem == "nul" || stem == "con" || stem == "prn" || stem == "aux" || stem == "conin$$"
+        || stem == "conout$$" || ((stem.starts_with("com") || stem.starts_with("lpt")) && stem.len() == 4)
+}
+
+// Check every component, including intermediate directories. A final missing
+// component is allowed only when EditFile is about to use exclusive creation.
+priv fn local_path(raw: str, create: bool) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if raw.is_empty() || raw.len() > 4096 || raw.starts_with("/") || raw.starts_with("\\") {
+        fail Problem { message: "Use a relative workspace path." }
+    }
+    let parts = raw.replace("\\", "/").split("/")
+    let path = ""
+    for i in 0..parts.len() {
+        let item = parts[i]
+        if item == "." || item == "" { continue }
+        if forbidden_leaf(item) {
+            fail Problem { message: "Path is outside the workspace or protected." }
+        }
+        path = std.path.join(path, item)
+        if create && i + 1 == parts.len() && !std.sys.Fs.exists(path)? { return path }
+        let meta = std.sys.Fs.lstat(path)?
+        if meta.kind is .Symlink || meta.kind is .Other || (meta.kind is .File && meta.nlink > 1) {
+            fail Problem { message: "Links and special files are excluded." }
+        }
+    }
+    if path.is_empty() { "." } else { path }
+}
+
+priv fn file_text(path: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let info = std.sys.Fs.stat_fd(fd)?
+    if !(info.kind is .File) || info.nlink > 1 { fail Problem { message: "Expected a regular file." } }
+    if info.len > FILE_LIMIT { fail Problem { message: "File exceeds 2 MiB." } }
+    let bytes = std.bytes.Bytes.new()
+    while std.sys.Fs.read_some(fd, mut bytes)? > 0 {
+        if bytes.len() > FILE_LIMIT { fail Problem { message: "File exceeds 2 MiB." } }
+    }
+    let s = bytes.to_str() catch { std.Malformed { .. } => fail Problem { message: "Expected UTF-8 text." } }
+    if s.contains("\0") { fail Problem { message: "Binary file skipped." } }
+    s
+}
+
+priv fn limit_result(text: str) -> str {
+    if text.len() <= RESULT_LIMIT { return text.clone() }
+    let end = text.floor_char_boundary(RESULT_LIMIT)
+    "${text[..end]}\n[output truncated]"
+}
+
+priv fn read_file(raw: str, first: u64, last: u64) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if first == 0 || (last != 0 && first > last) { fail Problem { message: "Invalid line range." } }
+    let path = local_path(raw, false)?
+    let text = file_text(path)?
+    let rows = text.lines_views()
+    if first > rows.len() && !(first == 1 && text.is_empty()) { fail Problem { message: "Start line is past EOF." } }
+    let end = if last == 0 { rows.len() } else { std.num.min(last, rows.len()) }
+    let out = ""
+    for i in (first - 1)..end {
+        out.push("${i + 1}\t${rows[i]}\n")
+        if out.len() > RESULT_LIMIT { return limit_result(out) }
+    }
+    out
+}
+
+priv fn replacement(text: str, old: str, fresh: str) -> str fails { Problem } {
+    if old.is_empty() || old == fresh { fail Problem { message: "Specify a nonempty match and a different replacement." } }
+    let at = text.find(old) catch { NotFound { .. } => fail Problem { message: "No exact match. Read the file again." } }
+    let next = at + std.text.decode_char(text, at).len
+    if (try text.find_from(old, next)).is_ok() {
+        fail Problem { message: "Multiple matches. Include more surrounding text." }
+    }
+    let tail = at + old.len()
+    let changed = "${text[..at]}$fresh${text[tail..]}"
+    if changed.len() > FILE_LIMIT { fail Problem { message: "Result would exceed 2 MiB." } }
+    changed
+}
+
+priv fn edit_file(mut ui: Console, raw: str, old: str, fresh: str) -> str
+    needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    if fresh.contains("\0") || old.len() + fresh.len() > 131_072 {
+        fail Problem { message: "Edit must be text and at most 128 KiB." }
+    }
+    let create = old.is_empty()
+    let path = local_path(raw, create)?
+    if create && std.sys.Fs.exists(path)? {
+        fail Problem { message: "Empty old_str is only valid for a new file." }
+    }
+    let original = if create { "" } else { file_text(path)? }
+    let changed = if create { fresh.clone() } else { replacement(original, old, fresh)? }
+    show_diff(ui, old, fresh)?
+    if !allow(mut ui, false)? { fail Problem { message: "EditFile denied. File unchanged." } }
+    let checked = local_path(raw, create)?
+    if create {
+        let fd = std.sys.Fs.open(checked, .CreateNew)?
+        defer std.sys.Fs.close(move fd)?
+        std.sys.Fs.write_all(fd, changed)?
+        return "Created $path."
+    }
+    if file_text(checked)? != original { fail Problem { message: "File changed during approval. Read it again." } }
+    std.sys.write_text(checked, changed)?
+    "Updated $path."
+}
+
+priv struct Search {
+    lines: str = ""
+    visits: u64 = 0
+    bytes: u64 = 0
+    skipped: u64 = 0
+    cut: bool = false
+}
+
+priv fn scan_file(mut search: Search, matcher: regex.Matcher, path: str, text: str) {
+    search.bytes += text.len()
+    let i: u64 = 0
+    for line in text.lines_views() {
+        i += 1
+        if matcher.is_match_bytes_at(line, 0) {
+            search.lines.push("$path:$i:$line\n")
+            if search.lines.len() > RESULT_LIMIT {
+                search.cut = true
+                break
+            }
+        }
+    }
+}
+
+priv fn grep(pattern: str, raw: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if pattern.is_empty() || pattern.len() > 1024 { fail Problem { message: "Expected a pattern of 1–1024 bytes." } }
+    let matcher = regex.Matcher.compile(pattern, regex.CompileOptions {}) catch {
+        regex.Refused { .. } => fail Problem { message: "Invalid or unsupported regular expression." }
+    }
+    let root = local_path(raw, false)?
+    let search = Search {}
+    if std.sys.Fs.stat(root)?.kind is .File {
+        let text = file_text(root)?
+        scan_file(mut search, matcher, root, text)
+    } else {
+        let todo: Vec<str> = [root.clone()]
+        while !todo.is_empty() && !search.cut {
+            let dir = todo.pop() ?? "."
+            let entries = std.sys.Fs.list(dir)?
+            for entry in entries {
+                search.visits += 1
+                if search.visits > 4096 || search.bytes >= 32_000_000 {
+                    search.cut = true
+                    break
+                }
+                if forbidden_leaf(entry.name) || entry.name == ".blood" || entry.name == "node_modules"
+                    || entry.name == "target" || entry.name == ".venv" { continue }
+                let path = std.path.join(dir, entry.name)
+                if entry.kind is .Dir {
+                    todo.push(move path)
+                } else if entry.kind is .File {
+                    let text = file_text(path) catch {
+                        Problem { .. } | std.sys.IoError { .. } => {
+                            search.skipped += 1
+                            continue
+                        }
+                    }
+                    scan_file(mut search, matcher, path, text)
+                    if search.cut { break }
+                }
+            }
+        }
+    }
+    if search.lines.is_empty() { search.lines = "No matches.\n" }
+    if search.skipped > 0 { search.lines.push("[skipped ${search.skipped} unreadable, binary or large files]\n") }
+    if search.cut { search.lines.push("[search limit reached]") }
+    limit_result(search.lines)
+}
+
+priv struct ShellResult { status: std.sys.Exit, text: str }
+
+priv service Shell {
+    fn run(command: str) -> ShellResult fails { Problem }
+}
+
+// Never copy provider credentials or shell startup hooks to tool processes.
+priv fn child_command(name: str) -> std.sys.Command needs { std.sys.Fs, std.sys.Env } fails { Problem } {
+    let .Some(exe) = std.sys.which(name, .BinaryOnly) else {
+        fail Problem { message: "Could not find $name on PATH." }
+    }
+    let cmd = std.sys.command(exe)
+    let env: Vec<str> = []
+    for pair in std.sys.Env.vars() {
+        let key = pair.0.ascii_lower_str()
+        if key == "anthropic_api_key" || key == "openai_api_key" || key == "bash_env"
+            || key == "env" || key.starts_with("bash_func_") { continue }
+        env.push("${pair.0}=${pair.1}")
+    }
+    cmd.env = .Some(move env)
+    cmd
+}
+
+priv fn shell_output(mut child: std.sys.IoChild) -> str fails { std.sys.IoError, Problem } {
+    let buf = std.bytes.Bytes.new()
+    while child.read_stdout_some(mut buf)? > 0 {
+        if buf.len() > 1_048_576 { fail Problem { message: "Bash stopped after 1 MiB of output." } }
+    }
+    std.text.from_utf8_lossy(buf)
+}
+
+priv fn launch_bash(command: str) -> ShellResult
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { Problem, std.sys.IoError } {
+    let cmd = child_command("bash")?
+    cmd.args = ["--noprofile", "--norc", "-c", command.clone()]
+    cmd.timeout_ns = 60_000_000_000
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stderr = .MergeStdout
+    let child = std.sys.spawn_io(cmd, opts)?
+    child.close_stdin()
+    let text = shell_output(mut child) catch {
+        err => {
+            std.sys.IoChild.abort(move child)
+            fail err
+        }
+    }
+    let status = std.sys.IoChild.close_exit(move child)?
+    ShellResult { status, text }
+}
+
+pub layer Shell.Live: Shell needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    fn run(command: str) -> ShellResult fails { Problem } {
+        launch_bash(command) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => fail Problem { message: "Bash timed out after 60 seconds." }
+            std.sys.IoError { .. } => fail Problem { message: "Bash failed to start or its output could not be read." }
+            _ => ?
+        }
+    }
+}
+
+priv fn bash(mut ui: Console, command: str) -> ToolResult needs { std.sys.Stdio, Shell } fails { Problem } {
+    if command.trim().is_empty() || command.contains("\0") || command.len() > 24_000 {
+        return rejected("Expected a nonempty Bash command of at most 24000 bytes.")
+    }
+    if !allow(mut ui, true)? { return rejected("Bash denied. No command was run.") }
+    let result = Shell.run(command)?
+    let body = limit_result(result.text)
+    match result.status {
+        .Code(code) => ToolResult { text: "exit $code\n$body", failed: code != 0 }
+        .Signal(sig) => rejected("signal $sig\n$body")
+        .Unknown => rejected("Unknown exit status.\n$body")
+    }
+}
+
+priv fn run_tool(mut ui: Console, call: ToolCall) -> ToolResult
+    needs { std.sys.Fs, std.sys.Stdio, Shell } fails { Problem, std.sys.IoError } {
+    match call {
+        .ReadFile(path, start, end) => {
+            header(ui, "ReadFile", path)?
+            ToolResult { text: read_file(path, start, end)? }
+        }
+        .EditFile(path, old, fresh) => {
+            header(ui, "EditFile", path)?
+            ToolResult { text: edit_file(mut ui, path, old, fresh)? }
+        }
+        .Grep(pattern, path) => {
+            header(ui, "Grep", "$pattern  in $path")?
+            ToolResult { text: grep(pattern, path)? }
+        }
+        .Bash(command) => {
+            header(ui, "Bash", std.json.encode(command))?
+            bash(mut ui, command)?
+        }
+    }
+}
+
+priv fn execute(mut ui: Console, name: str, args: str) -> ToolResult
+    needs { std.sys.Fs, std.sys.Stdio, Shell } {
+    try {
+        let call = parse_tool(name, args)?
+        run_tool(mut ui, call)?
+    } catch {
+        Problem { message } => rejected(message)
+        std.json.Bad { .. } => rejected("Invalid JSON or missing tool arguments.")
+        std.sys.IoError { kind: .NotFound, path } => rejected("File not found: $path")
+        std.sys.IoError { kind: .Denied, path } => rejected("Access denied: $path")
+        std.sys.IoError { kind, path } => rejected("File error ($kind): $path")
+    }
+}

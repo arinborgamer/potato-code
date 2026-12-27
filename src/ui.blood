@@ -1,0 +1,103 @@
+namespace potato_code
+
+priv struct Problem { message: str }
+
+/// One input buffer for the REPL and approval prompts. A pipe can deliver several
+/// complete lines, or just the first few bytes of a Unicode character, per read.
+priv struct Console {
+    input: std.bytes.Bytes
+    color: bool = false
+    allow_edit: bool = false
+    allow_bash: bool = false
+}
+
+priv fn output(text: str) needs { std.sys.Stdio } fails { Problem } {
+    std.sys.Stdio.write_out_no_sigpipe(text) catch {
+        std.sys.IoError { .. } => fail Problem { message: "Cannot write to the terminal." }
+    }
+}
+
+priv fn read_line(mut ui: Console) -> Option<str> needs { std.sys.Stdio } fails { Problem } {
+    let start: u64 = 0
+    loop {
+        let end = ui.input.len()
+        for i in start..end {
+            if ui.input.view_of()[i] == '\n' {
+                let s = ui.input.to_str_range(0, i) catch {
+                    std.Malformed { .. } => fail Problem { message: "Expected UTF-8 input." }
+                }
+                ui.input.consume(i + 1)
+                return .Some(s.trim_end())
+            }
+        }
+        if end > 262_144 { fail Problem { message: "Input line exceeds 256 KiB." } }
+        start = end
+        let n = std.sys.Stdio.read_in(mut ui.input) catch {
+            std.sys.IoError { .. } => fail Problem { message: "Cannot read terminal input." }
+        }
+        if n == 0 {
+            if end == 0 { return .None }
+            let last = ui.input.to_str() catch {
+                std.Malformed { .. } => fail Problem { message: "Expected UTF-8 input." }
+            }
+            ui.input.clear()
+            return .Some(last.trim_end())
+        }
+    }
+}
+
+// Only locally generated escape sequences may reach the terminal. Preserve line
+// breaks in prose but keep an action's name and its arguments on a single line.
+priv fn visible(text: str, multiline: bool) -> str {
+    let out = ""
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let dec = std.text.decode_char(text, i)
+        let c = dec.c
+        if (c < 32 && !(multiline && (c == '\n' || c == '\t')))
+            || (c >= 127 && c <= 159) || (c >= 0x202a && c <= 0x202e)
+            || (c >= 0x2066 && c <= 0x2069) || c == 0x2028 || c == 0x2029 {
+            out.push(text[start..i])
+            if c == '\n' { out.push("\\n") }
+            else if c == '\r' { out.push("\\r") }
+            else if c == '\t' { out.push("\\t") }
+            else { out.push("<${c.to_u64()}>") }
+            start = i + dec.len
+        }
+        i += dec.len
+    }
+    out.push(text[start..])
+    out
+}
+
+priv fn paint(color: bool, style: str, text: str) -> str {
+    if color { "\x1b[${style}m$text\x1b[0m" } else { text.clone() }
+}
+
+priv fn header(ui: Console, name: str, detail: str) needs { std.sys.Stdio } fails { Problem } {
+    let label = visible(detail, false)
+    output(paint(ui.color, "2", "  > $name  $label\n"))?
+}
+
+priv fn diff_side(color: bool, sign: str, style: str, text: str) -> str {
+    let rows = ""
+    for line in text.lines_views() {
+        let safe = visible(line, false)
+        rows.push(paint(color, style, "  $sign $safe"))
+        rows.push("\n")
+    }
+    if !text.is_empty() && !text.ends_with("\n") {
+        rows.push(paint(color, "2", "    (no trailing newline)\n"))
+    }
+    rows
+}
+
+priv fn show_diff(ui: Console, before: str, after: str) needs { std.sys.Stdio } fails { Problem } {
+    output(diff_side(ui.color, "-", "31", before))?
+    output(diff_side(ui.color, "+", "32", after))?
+}
+
+priv fn stream_text(text: str) needs { std.sys.Stdio } fails { Problem } {
+    output(visible(text, true))?
+}

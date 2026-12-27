@@ -2,4 +2,5 @@ Package {
     name: "potato_code"
     version: "0.1.0"
     entry: "potato_code.main"
+    deps: [Dep { name: "regex", source: .Blood }]
 }
