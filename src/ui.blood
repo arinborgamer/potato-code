@@ -8,10 +8,11 @@ priv struct Console {
     input: std.bytes.Bytes
     project: Project = Project {}
     session: Session = Session {}
+    skills: Vec<Skill> = []
+    mcp: Vec<Registration> = []
     stalls: u64 = 0
     color: bool = false
-    allow_edit: bool = false
-    allow_bash: bool = false
+    trusted: Vec<str> = []
 }
 
 priv fn output(text: str) needs { std.sys.Stdio } fails { Problem } {

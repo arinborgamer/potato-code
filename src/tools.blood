@@ -8,6 +8,8 @@ pub enum ToolCall {
     Bash(str)
     Glob(str, str)
     SaveMemory(str)
+    LoadSkill(str)
+    Mcp(str, str)
 }
 
 priv struct ToolResult {
@@ -34,6 +36,9 @@ priv fn one_object(raw: str) -> std.json.Cursor fails { Problem, std.json.Bad } 
 
 priv fn parse_tool(name: str, raw: str) -> ToolCall fails { Problem, std.json.Bad } {
     let obj = one_object(raw)?
+    if name.starts_with("mcp__") && raw.len() <= 131_072 {
+        return .Mcp(name.clone(), raw.clone())
+    }
     let scan = obj
     let seen: Vec<str> = []
     while scan.next_field()? is .Some(pair) {
@@ -48,6 +53,9 @@ priv fn parse_tool(name: str, raw: str) -> ToolCall fails { Problem, std.json.Ba
     }
     if name == "SaveMemory" && seen.len() == 1 {
         return .SaveMemory(obj.field("entry")?.as_str()?)
+    }
+    if name == "LoadSkill" && seen.len() == 1 {
+        return .LoadSkill(obj.field("name")?.as_str()?)
     }
     let path = obj.field("path")?.as_str()?
     if name == "ReadFile" {
@@ -70,14 +78,13 @@ priv fn parse_tool(name: str, raw: str) -> ToolCall fails { Problem, std.json.Ba
     fail Problem { message: "Unknown tool or invalid arguments." }
 }
 
-priv fn allow(mut ui: Console, shell: bool) -> bool needs { std.sys.Stdio } fails { Problem } {
-    if (shell && ui.allow_bash) || (!shell && ui.allow_edit) { return true }
-    let label = if shell { "Bash" } else { "EditFile" }
+priv fn allow(mut ui: Console, label: str) -> bool needs { std.sys.Stdio } fails { Problem } {
+    if ui.trusted.contains(label) { return true }
     output("  Allow $label? [y/n/always] (always = this tool for this session) ")?
     let .Some(answer) = read_line(mut ui)? else { return false }
     let choice = answer.trim().ascii_lower_str()
     if choice == "always" {
-        if shell { ui.allow_bash = true } else { ui.allow_edit = true }
+        ui.trusted.push(label.clone())
         return true
     }
     choice == "y"
@@ -195,7 +202,7 @@ priv fn edit_file(mut ui: Console, raw: str, old: str, fresh: str) -> str
     let after = if adapt { fresh.replace("\n", "\r\n") } else { fresh.clone() }
     let changed = if create { after.clone() } else { replacement(original, before, after)? }
     show_diff(ui, before, after)?
-    if !allow(mut ui, false)? { fail Problem { message: "EditFile denied. File unchanged." } }
+    if !allow(mut ui, "EditFile")? { fail Problem { message: "EditFile denied. File unchanged." } }
     let checked = local_path(raw, create)?
     if create {
         let fd = std.sys.Fs.open(checked, .CreateNew)?
@@ -340,7 +347,7 @@ priv fn bash(mut ui: Console, command: str) -> ToolResult needs { std.sys.Stdio,
     if command.trim().is_empty() || command.contains("\0") || command.len() > 24_000 {
         return rejected("Expected a nonempty Bash command of at most 24000 bytes.")
     }
-    if !allow(mut ui, true)? { return rejected("Bash denied. No command was run.") }
+    if !allow(mut ui, "Bash")? { return rejected("Bash denied. No command was run.") }
     let result = Shell.run(command)?
     let body = limit_result(result.text)
     match result.status {
@@ -351,7 +358,7 @@ priv fn bash(mut ui: Console, command: str) -> ToolResult needs { std.sys.Stdio,
 }
 
 priv fn run_tool(mut ui: Console, call: ToolCall) -> ToolResult
-    needs { std.sys.Fs, std.sys.Stdio, Shell } fails { Problem, std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Stdio, Shell, McpClient } fails { Problem, std.sys.IoError } {
     match call {
         .ReadFile(path, start, end) => {
             header(ui, "ReadFile", path)?
@@ -379,11 +386,16 @@ priv fn run_tool(mut ui: Console, call: ToolCall) -> ToolResult
             header(ui, "SaveMemory", entry)?
             ToolResult { text: save_memory(ui.project, entry)? }
         }
+        .LoadSkill(name) => {
+            header(ui, "LoadSkill", name)?
+            ToolResult { text: load_skill(ui.skills, name)? }
+        }
+        .Mcp(alias, args) => invoke_mcp(mut ui, alias, args)?
     }
 }
 
 priv fn execute(mut ui: Console, name: str, args: str) -> ToolResult
-    needs { std.sys.Fs, std.sys.Stdio, Shell } {
+    needs { std.sys.Fs, std.sys.Stdio, Shell, McpClient } {
     try {
         let call = parse_tool(name, args)?
         run_tool(mut ui, call)?

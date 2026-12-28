@@ -40,7 +40,7 @@ priv fn tool_message(provider: Provider, id: str, result: ToolResult) -> str {
 }
 
 priv fn respond(mut ui: Console, cfg: Config, mut history: Vec<str>, calls: Vec<Invocation>)
-    needs { std.sys.Fs, std.sys.Stdio, Shell } fails { Problem } {
+    needs { std.sys.Fs, std.sys.Stdio, Shell, McpClient } fails { Problem } {
     let provider = cfg.provider
     let results: Vec<str> = []
     for call in calls {
@@ -66,7 +66,7 @@ priv fn respond(mut ui: Console, cfg: Config, mut history: Vec<str>, calls: Vec<
 }
 
 priv fn turn(mut ui: Console, mut cfg: Config, mut history: Vec<str>, prompt: str)
-    needs { LlmClient, std.sys.Fs, std.sys.Stdio, std.sys.Clock, Shell } fails { Problem } {
+    needs { LlmClient, std.sys.Fs, std.sys.Stdio, std.sys.Clock, Shell, McpClient } fails { Problem } {
     history.push(user_message(prompt))
     let rounds: u64 = 0
     while rounds <= MAX_ROUNDS {

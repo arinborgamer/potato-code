@@ -1,0 +1,144 @@
+namespace potato_code
+
+/// The startup catalog never stores Markdown bodies.
+priv struct Skill {
+    name: str
+    description: str
+    parent: str
+    folder: str
+}
+
+priv fn simple_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 || !std.text.is_ascii_alnum(name.byte(0)) { return false }
+    for i in 1..name.len() {
+        let c = name.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '-' && c != '_' && c != '.' { return false }
+    }
+    true
+}
+
+priv fn frontmatter(text: str, parent: str, folder: str) -> (Skill, u64) fails { Problem } {
+    let first: u64 = if text.len() >= 3 && text.byte(0) == 239 && text.byte(1) == 187 && text.byte(2) == 191 { 3 } else { 0 }
+    if !text[first..].starts_with("---\n") { fail Problem { message: "Missing skill frontmatter." } }
+    let start = first + 4
+    let end = text.find_from("\n---\n", start) ?? 0
+    if end <= start || end - start > 16_384 { fail Problem { message: "Invalid skill frontmatter." } }
+    let options = yaml.Options.default()
+    options.allow_duplicate_keys = false
+    options.max_depth = 16
+    let doc = yaml.parse_with(text[start..end], options) catch {
+        yaml.Error { .. } => fail Problem { message: "Malformed skill YAML." }
+    }
+    let .Some(root) = doc.root_id() else { fail Problem { message: "Missing skill metadata." } }
+    let .Some(n) = doc.get(root, "name") else { fail Problem { message: "Skill needs a name." } }
+    let .Some(d) = doc.get(root, "description") else { fail Problem { message: "Skill needs a description." } }
+    let name = (doc.as_str(n) ?? "").trim()
+    let description = (doc.as_str(d) ?? "").trim().replace("\n", " ").replace("\t", " ")
+    if !simple_name(name) || description.is_empty() || description.len() > 1024
+        || visible(description, false) != description {
+        fail Problem { message: "Invalid skill name or description." }
+    }
+    (Skill { name, description, parent: parent.clone(), folder: folder.clone() }, end + 5)
+}
+
+priv fn parse_skill(raw: str, parent: str, folder: str) -> (Skill, str) fails { Problem } {
+    let text = raw.replace("\r\n", "\n")
+    let parsed = frontmatter(text, parent, folder)?
+    let body = text[parsed.1..].clone()
+    if body.trim().is_empty() { fail Problem { message: "Empty skill body." } }
+    (move parsed.0, body)
+}
+
+priv fn skill_path(parent: str, folder: str) -> str
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let base = std.path.join(parent, "skills")
+    let dir = std.path.join(base, folder)
+    for part in [parent.clone(), base.clone(), dir.clone()] {
+        if !(std.sys.Fs.lstat(part)?.kind is .Dir) { fail Problem { message: "Expected a skill directory without links." } }
+    }
+    std.path.join(dir, "SKILL.md")
+}
+
+priv fn read_metadata(parent: str, folder: str) -> Skill
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError, std.Malformed, std.io.TooLong } {
+    let path = skill_path(parent, folder)?
+    let meta = std.sys.Fs.lstat(path)?
+    if !(meta.kind is .File) || meta.nlink > 1 || meta.len > FILE_LIMIT {
+        fail Problem { message: "Expected a regular SKILL.md up to 2 MiB." }
+    }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    let opts = std.io.Options { max_line_bytes: 16_384, buffer_bytes: 1024 }
+    let reader = std.io.FdLineReader.new(move fd, path, opts)
+    defer std.io.FdLineReader.close_quiet(move reader)
+    let header = ""
+    while reader.next_line()? is .Some(raw) {
+        let line = raw.strip_suffix("\r") ?? raw.clone()
+        let close = !header.is_empty() && line == "---"
+        header.push("$line\n")
+        if header.len() > 16_396 { break }
+        if close {
+            let parsed = frontmatter(header, parent, folder)?
+            return move parsed.0
+        }
+    }
+    fail Problem { message: "Incomplete skill metadata." }
+}
+
+priv fn skill_index(skills: Vec<Skill>, name: str) -> Option<u64> {
+    for i in 0..skills.len() {
+        if skills[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
+priv fn discover_skills(project: Project) -> Vec<Skill> needs { std.sys.Fs } {
+    let skills: Vec<Skill> = []
+    if project.id.is_empty() { return skills }
+    let total: u64 = 0
+    let scanned: u64 = 0
+    // First name wins, so project-specific definitions override personal ones.
+    for parent in [".potato", ".agents", ".claude", project.home.clone()] {
+        let base = std.path.join(parent, "skills")
+        let meta = std.sys.Fs.lstat(parent) ?? continue
+        if !(meta.kind is .Dir) { continue }
+        let root = std.sys.Fs.lstat(base) ?? continue
+        if !(root.kind is .Dir) { continue }
+        let entries = std.sys.Fs.list(base) ?? continue
+        for entry in entries {
+            if !(entry.kind is .Dir) || forbidden_leaf(entry.name) { continue }
+            if scanned >= 1024 || skills.len() >= 256 { return skills }
+            scanned += 1
+            let skill = read_metadata(parent, entry.name) ?? continue
+            if skill_index(skills, skill.name).is_some() { continue }
+            total += skill.name.len() + skill.description.len()
+            if total > 32_768 { return skills }
+            skills.push(move skill)
+        }
+    }
+    skills
+}
+
+priv fn skill_list(skills: Vec<Skill>) -> str {
+    let out = ""
+    for skill in skills { out.push("/${skill.name}  ${skill.description}\n") }
+    out
+}
+
+priv fn load_skill(skills: Vec<Skill>, name: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let .Some(i) = skill_index(skills, name) else { fail Problem { message: "Unknown skill. See /skills." } }
+    let skill = skills[i]
+    let pair = try {
+        let path = skill_path(skill.parent, skill.folder)?
+        parse_skill(file_text(path)?, skill.parent, skill.folder)?
+    } catch {
+        std.sys.IoError { .. } => fail Problem { message: "Cannot read SKILL.md." }
+        _ => ?
+    }
+    if pair.0.name != name { fail Problem { message: "Skill identity changed. Reload the catalog." } }
+    move pair.1
+}
+
+priv fn skill_prompt(skills: Vec<Skill>, name: str, arg: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let body = load_skill(skills, name)?
+    "Use the /$name skill for this task.\n\n$body\n\nUser request\n$arg"
+}

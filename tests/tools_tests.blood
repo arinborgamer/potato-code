@@ -8,7 +8,7 @@ priv layer Shell.Fixture: Shell {
     }
 }
 
-priv bundle OfflineTools = { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, Shell.Fixture }
+priv bundle OfflineTools = { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, Shell.Fixture, McpClient.Fixture }
 
 priv fn console() -> Console { Console { input: std.bytes.Bytes.new() } }
 
@@ -71,7 +71,7 @@ test "EditFile previews an exact replacement before asking and writes on y" {
         assert out.contains("\x1b[31m  - old")
         assert out.contains("\x1b[32m  + lines")
         assert out.find("+ new")? < out.find("[y/n/always]")?
-        assert !ui.allow_edit
+        assert ui.trusted.is_empty()
     }
 }
 
@@ -110,7 +110,7 @@ test "Always approval is session-local and per tool" {
         assert !execute(mut ui, "EditFile", r#"{"path":"a","old_str":"two","new_str":"three"}"#).failed
         assert std.sys.Fs.read_text("a")? == "three"
         assert execute(mut ui, "Bash", r#"{"command":"echo no"}"#).failed
-        assert ui.allow_edit && !ui.allow_bash
+        assert ui.trusted.contains("EditFile") && !ui.trusted.contains("Bash")
         let fresh = console()
         assert execute(mut fresh, "EditFile", r#"{"path":"a","old_str":"three","new_str":"four"}"#).failed
         assert std.sys.Fs.read_text("a")? == "three"
@@ -126,7 +126,7 @@ test "Bash reports exit code output and execution failures" {
         let err = execute(mut ui, "Bash", r#"{"command":"exit 7"}"#)
         assert err.failed && err.text == "exit 7\nfixture stderr"
         assert execute(mut ui, "Bash", r#"{"command":"timeout"}"#).failed
-        assert ui.allow_bash && !ui.allow_edit
+        assert ui.trusted.contains("Bash") && !ui.trusted.contains("EditFile")
     }
 }
 

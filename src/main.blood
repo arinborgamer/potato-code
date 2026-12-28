@@ -109,12 +109,19 @@ priv fn start_chat(opts: Options, mut ui: Console, mut cfg: Config) -> Vec<str>
 priv const HELP: str = "Enter a task on one line. /quit exits.\n/context shows token usage. /autocompact <tokens|off> changes the threshold.\n/compact [focus] summarizes the conversation and reloads repository context.\n/sessions lists saved IDs. /model <name> switches model. /clear starts a fresh session.\n/memory shows preferences. /memory clear removes them from local memory.\nReadFile, Grep and Glob can share workspace data with the provider.\nEditFile and Bash ask first. 'always' trusts that tool until /clear or exit.\n"
 
 priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Vec<str>, prompt: str)
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, LlmClient } fails { Problem } {
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, LlmClient, Shell, McpClient } fails { Problem } {
     let end = prompt.find(" ") ?? prompt.len()
     let name = prompt[..end].clone()
     let arg = prompt[end..].trim()
     if name == "/help" {
         output(HELP)?
+        output("/skills lists available skills. /<skill-name> [request] loads one for the next turn.\n")?
+        output("/mcp lists approved servers and tools. MCP calls ask for separate approval.\n")?
+    } else if name == "/mcp" {
+        output(mcp_catalog(ui.mcp))?
+    } else if name == "/skills" {
+        if ui.skills.is_empty() { output("No skills discovered.\n")? }
+        else { output(skill_list(ui.skills))? }
     } else if name == "/context" {
         output(usage(cfg, history))?
     } else if name == "/autocompact" {
@@ -147,18 +154,20 @@ priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Ve
     } else if prompt == "/clear" {
         history.clear()
         ui.session = new_session()?
-        ui.allow_edit = false
-        ui.allow_bash = false
+        ui.trusted.clear()
         ui.stalls = 0
         reload_context(mut ui, mut cfg)?
         output("Cleared conversation and approvals. Previous sessions remain available.\n")?
+    } else if name.len() > 1 && skill_index(ui.skills, name[1..]).is_some() {
+        let task = skill_prompt(ui.skills, name[1..], arg)?
+        turn(mut ui, mut cfg, mut history, task)?
     } else {
         fail Problem { message: "Unknown command. Use /help." }
     }
 }
 
 priv fn repl(opts: Options) -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Random, LlmClient, Shell, GitInfo } fails { Problem } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Random, LlmClient, Shell, GitInfo, McpClient } fails { Problem } {
     let cfg = configure(opts)?
     let tty = std.sys.Stdio.is_tty(0)
     let color = !opts.no_color && (opts.color || (std.sys.Stdio.is_tty(1) && std.sys.Env.var("NO_COLOR").is_none()))
@@ -168,6 +177,9 @@ priv fn repl(opts: Options) -> u8
     let label = paint(color, "2", "${opts.provider} / ${cfg.model}  ·  /help")
     output("$title  $label\n")?
     if !history.is_empty() { output("Resumed ${visible(ui.session.id, false)}\n")? }
+    setup_mcp(mut ui, mut cfg) catch {
+        Problem { message } => std.sys.Stdio.eprintln("MCP: ${visible(message, false)}")
+    }
     loop {
         if tty { output(paint(color, "1;33", "\n> "))? }
         let .Some(line) = read_line(mut ui)? else { break }
@@ -191,7 +203,7 @@ priv fn repl(opts: Options) -> u8
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, Shell.Live, LlmClient.Live, GitInfo.Live } {
+    provide { std.sys.Host, Shell.Live, LlmClient.Live, GitInfo.Live, McpClient.Live } {
         let opts = cli.parse<Options>(std.os.args()) catch { usage => return cli.report(move usage) }
         repl(opts) catch {
             Problem { message } => {

@@ -179,7 +179,7 @@ function Confirm-Request($Request, [string]$Provider) {
     $api = if ($Provider -eq 'anthropic') { 'messages' } else { 'chat/completions' }
     Confirm-Result ($Request.Headers.StartsWith("POST /v1/$api HTTP/")) "$Provider request path"
     Confirm-Result ($Request.Body.model -ceq 'fixture-model') 'model not forwarded'
-    Confirm-Result ($Request.Body.stream -and $Request.Body.tools.Count -eq 6) 'expected streaming and six schemas'
+    Confirm-Result ($Request.Body.stream -and $Request.Body.tools.Count -eq 7) 'expected streaming and seven schemas'
     if ($Provider -eq 'anthropic') {
         Confirm-Result ($Request.Headers -match '(?im)^x-api-key: fixture-claude\r?$') 'missing Anthropic auth'
         Confirm-Result ($Request.Headers -match '(?im)^anthropic-version: 2023-06-01\r?$') 'missing API version'
@@ -369,6 +369,75 @@ function Test-Context {
     }
 }
 
+function Test-Extensions {
+    $peer = Join-Path $PSScriptRoot 'mcp-fixture.ps1'
+    $trace = Join-Path $dir 'stdio trace.txt'
+    $skill = Join-Path $dir '.agents/skills/local-qa'
+    [void][IO.Directory]::CreateDirectory($skill)
+    $instructions = @'
+---
+name: local-qa
+description: 'Check a local fixture'
+---
+Full on-demand procedure 🥔
+'@
+    [IO.File]::WriteAllText((Join-Path $skill 'SKILL.md'), $instructions, $utf8)
+    $server = @{command=(Get-Process -Id $PID).Path; args=@('-NoProfile','-NonInteractive','-File',$peer,'-Trace',$trace)}
+    $config = ConvertTo-WireJson @{mcpServers=@{local=$server}}
+    [IO.File]::WriteAllText((Join-Path $dir 'potato.mcp.json'), $config, $utf8)
+    Test-Invocation @('--provider','ollama') 0 'No approved MCP tools' @('n','/mcp','/quit')
+    Confirm-Result (![IO.File]::Exists($trace)) 'denied discovery started a process'
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $url = 'http://127.0.0.1:' + $listener.LocalEndpoint.Port
+    $opts = @('--provider','anthropic','--base-url',$url)
+    $lines = @('y','/skills','/mcp','/local-qa examine this','n','always','/clear','one more','n','/quit')
+    $client = Start-Client $opts $lines
+    $req = $null
+    try {
+        $req = Receive-Request $listener $client
+        Confirm-Result ($req.Body.system.Contains('Check a local fixture') -and !$req.Body.system.Contains('Full on-demand procedure')) 'progressive disclosure'
+        $prompt = $req.Body.messages[0].content
+        Confirm-Result ($prompt.Contains('Full on-demand procedure 🥔') -and $prompt.Contains('examine this')) 'slash skill arguments'
+        $tool = $req.Body.tools[-1]
+        Confirm-Result ($tool.name -ceq 'mcp__local__echo' -and $tool.input_schema.properties.text.type -ceq 'string') 'MCP schema missing'
+        Start-Response $req
+        Send-Call $req $true 0 LoadSkill @{name='local-qa'}
+        Send-Call $req $true 1 $tool.name @{text='deny'}
+        Send-Call $req $true 2 $tool.name @{text='first 🥔 message'}
+        Send-Call $req $true 3 $tool.name @{text='second'}
+        Complete-Response $req $true $true
+        $req = Receive-Request $listener $client
+        $results = $req.Body.messages[-1].content
+        Confirm-Result ($results[0].content.Contains('Full on-demand procedure 🥔')) 'LoadSkill'
+        Confirm-Result ($results[1].is_error -and $results[1].content.Contains('denied')) 'MCP denial'
+        Confirm-Result ($results[2].content -ceq 'stdio first 🥔 message' -and $results[3].content -ceq 'stdio second') "MCP results $(ConvertTo-WireJson $results)"
+        Start-Response $req
+        Send-Text $req $true 'all tools done'
+        Complete-Response $req $true $false
+        $req = Receive-Request $listener $client
+        Confirm-Result ($req.Body.messages.Count -eq 1) 'clear did not reset history'
+        Start-Response $req
+        Send-Call $req $true 0 $tool.name @{text='after reset'}
+        Complete-Response $req $true $true
+        $req = Receive-Request $listener $client
+        Confirm-Result ($req.Body.messages[-1].content[0].is_error) 'clear did not revoke always'
+        Start-Response $req
+        Send-Text $req $true 'approval reset'
+        Complete-Response $req $true $false
+        $r = Read-Result $client
+        Confirm-Result ($r.Code -eq 0 -and $r.Text.Contains('local/echo') -and $r.Text.Contains('/local-qa')) "MCP output $($r.ErrorText)"
+        $methods = [IO.File]::ReadAllLines($trace) -join ','
+        $init = 'initialize,notifications/initialized,tools/'
+        Confirm-Result ($methods -ceq ($init + 'list,' + $init + 'call,' + $init + 'call')) "unexpected server traffic $methods"
+        Write-Host 'PASS  slash skill, LoadSkill, native MCP stdio, per-tool approvals and reset'
+    } finally {
+        if ($req) { $req.Socket.Dispose() }
+        $listener.Stop()
+        Stop-Client $client
+    }
+}
+
 [void][IO.Directory]::CreateDirectory($dir)
 try {
     Test-Invocation @('--version') 0 '0.1.0'
@@ -384,6 +453,7 @@ try {
     Test-BrokenResponse '401'
     Test-BrokenResponse 'truncated stream'
     Test-Context
+    Test-Extensions
 } finally {
     $target = Get-Item -LiteralPath $sandbox -Force
     if ($target.Name -cne $sandboxName -or $target.LinkType -or

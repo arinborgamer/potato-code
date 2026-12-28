@@ -138,8 +138,7 @@ test "CLI session commands change model and threshold and reset independent appr
         ui.project = Project { home: "/user/.potato-code", id: "test" }
         let history = start_chat(opts, mut ui, mut cfg)?
         assert cfg.window == 16_384
-        ui.allow_bash = true
-        ui.allow_edit = true
+        ui.trusted = ["EditFile", "Bash"]
         history.push(user_message("saved"))
         command(opts, mut ui, mut cfg, mut history, "/model choice")?
         command(opts, mut ui, mut cfg, mut history, "/autocompact 8100")?
@@ -148,7 +147,7 @@ test "CLI session commands change model and threshold and reset independent appr
         assert cfg.model == "choice" && trigger(cfg) == 8100
         assert std.sys.Stdio.Capture.stdout_text()?.contains(ui.session.id)
         command(opts, mut ui, mut cfg, mut history, "/clear")?
-        assert history.is_empty() && !ui.allow_bash && !ui.allow_edit
+        assert history.is_empty() && ui.trusted.is_empty()
         let resume = cli.parse<Options>(["--provider", "ollama", "--resume"])?
         let fresh = configure(resume)?
         let restored = start_chat(resume, mut ui, mut fresh)?

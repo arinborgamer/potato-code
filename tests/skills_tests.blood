@@ -1,0 +1,89 @@
+namespace potato_code
+
+priv fn put_skill(parent: str, folder: str, name: str, description: str, body: str)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$parent/skills/$folder"
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text("$dir/SKILL.md", "---\nname: $name\ndescription: $description\n---\n$body")?
+}
+
+test "YAML skill metadata supports quoted scalars folded descriptions CRLF and Markdown" {
+    let raw = "---\r\nname: 'qa-run'\r\ndescription: >-\r\n  Check the code:\r\n  then report.\r\nother: [a, b]\r\n---\r\n# Body\r\n---\r\nMore"
+    let skill = parse_skill(raw, ".agents", "test")?
+    assert skill.0.name == "qa-run" && skill.0.description == "Check the code: then report."
+    assert skill.1 == "# Body\n---\nMore"
+    assert (try parse_skill("no yaml", ".", "x")).is_err()
+    assert (try parse_skill("---\nname: missing\n---\nText", ".", "x")).is_err()
+    assert (try parse_skill("---\nname: ../escape\ndescription: bad\n---\nText", ".", "x")).is_err()
+    assert (try parse_skill("---\nname: one\nname: two\ndescription: bad\n---\nText", ".", "x")).is_err()
+    assert (try parse_skill("---\nname: empty\ndescription: bad\n---\n", ".", "x")).is_err()
+}
+
+test "Four skill roots are catalogued with local priority and no body in the system prompt" {
+    provide { OfflineTools } {
+        let ui = console()
+        ui.project = Project { home: "/home/me/.potato-code", id: "one" }
+        let cfg = demo_config(.Anthropic)
+        put_skill(".potato", "first", "lint", "Scan source", "PRIVATE-FIRST")?
+        put_skill(".agents", "test", "checks", "'QA: run tests'", "PRIVATE-TEST")?
+        put_skill(".claude", "plan", "plan", "Plan changes", "PRIVATE-PLAN")?
+        put_skill(ui.project.home, "common", "common", "Common rules", "PRIVATE-GLOBAL")?
+        put_skill(ui.project.home, "other", "lint", "Shadow definition", "PRIVATE-SHADOW")?
+        reload_context(mut ui, mut cfg)?
+        assert ui.skills.len() == 4
+        for item in ["/lint  Scan source", "/checks  QA: run tests", "/plan  Plan changes", "/common  Common rules"] {
+            assert cfg.system.contains(item)
+        }
+        assert !cfg.system.contains("PRIVATE") && !cfg.system.contains("Shadow definition")
+        assert execute(mut ui, "LoadSkill", r#"{"name":"lint"}"#).text == "PRIVATE-FIRST"
+        assert execute(mut ui, "LoadSkill", r#"{"name":"../x"}"#).failed
+        put_skill(".potato", "first", "lint", "Revised description", "fresh body")?
+        assert load_skill(ui.skills, "lint")? == "fresh body"
+        put_skill(".potato", "first", "renamed", "Revised description", "wrong skill")?
+        assert (try load_skill(ui.skills, "lint")).is_err()
+    }
+}
+
+priv layer LlmClient.Skill: LlmClient {
+    fn complete(cfg: Config, history: Vec<str>) -> Reply fails { Problem } {
+        if cfg.summarizing { return Reply { text: "shorter", stop_reason: "stop" } }
+        if cfg.system.contains("Full procedure") || !history[0].contains("Full procedure")
+            || !history[0].contains("check the project") {
+            fail Problem { message: "Selected skill was not disclosed on demand." }
+        }
+        Reply { text: "checked", stop_reason: "stop" }
+    }
+}
+
+test "Slash skills load on demand and compaction refreshes the metadata from disk" {
+    provide { OfflineTools, LlmClient.Skill, std.sys.Random.Fixed } {
+        let ui = console()
+        ui.project = Project { home: "/user/.potato-code", id: "test" }
+        let cfg = demo_config(.OpenAI)
+        let opts = cli.parse<Options>([])?
+        let history: Vec<str> = []
+        put_skill(".agents", "qa", "qa", "Run tests", "Full procedure")?
+        reload_context(mut ui, mut cfg)?
+        command(opts, mut ui, mut cfg, mut history, "/skills")?
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("/qa  Run tests")
+        assert history.is_empty()
+        command(opts, mut ui, mut cfg, mut history, "/qa check the project")?
+        assert history[1].contains("checked")
+        put_skill(".agents", "qa", "qa", "New test plan", "Unseen instructions")?
+        command(opts, mut ui, mut cfg, mut history, "/compact")?
+        assert cfg.system.contains("New test plan") && !cfg.system.contains("Run tests")
+        assert !cfg.system.contains("Unseen instructions")
+        assert history.len() == 1
+    }
+}
+
+test "Discovery stops at the YAML fence before decoding any Markdown body" {
+    provide { std.sys.MemFs } {
+        let project = Project { id: "test", home: "/home/.potato-code" }
+        std.sys.Fs.make_dir_all(".agents/skills/header")?
+        std.sys.Fs.write(".agents/skills/header/SKILL.md", b"---\r\nname: late\r\ndescription: Lazy body\r\n---\r\n\xff\n")?
+        let skills = discover_skills(project)
+        assert skills.len() == 1 && skills[0].name == "late"
+        assert (try load_skill(skills, "late")).is_err()
+    }
+}

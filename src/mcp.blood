@@ -1,0 +1,338 @@
+namespace potato_code
+
+/// Each approved operation owns a bounded stdio session. No child, approval
+/// or executable supplied by a repository is restored from the session DB.
+priv struct McpServer {
+    name: str
+    command: str
+    args: Vec<str> = []
+}
+
+priv struct McpTool {
+    name: str
+    description: str
+    shape: str
+}
+
+priv struct Registration {
+    alias: str
+    server: McpServer
+    tool: McpTool
+}
+
+priv enum McpAction { Discover, Invoke(str, str) }
+
+priv struct McpAnswer {
+    tools: Vec<McpTool> = []
+    result: ToolResult = ToolResult { text: "" }
+}
+
+priv service McpClient {
+    fn run(server: McpServer, action: McpAction) -> McpAnswer fails { Problem }
+}
+
+priv fn decode_servers(raw: str) -> Vec<McpServer> fails { Problem, std.json.Bad } {
+    let doc = one_object(raw)?
+    let entries = doc.field("mcpServers")?
+    let out: Vec<McpServer> = []
+    let names: Vec<str> = []
+    while entries.next_field()? is .Some(pair) {
+        let name = std.text.from_utf8_lossy(pair.key_raw)
+        if !simple_name(name) || names.contains(name) || names.len() >= 16 {
+            fail Problem { message: "Expected up to 16 distinct MCP server names." }
+        }
+        names.push(name.clone())
+        let entry = pair.value
+        if entry.bool_or("disabled", false)? { continue }
+        if entry.str_or("type", "stdio")? != "stdio" || entry.opt_field("url")?.is_some() {
+            fail Problem { message: "Only stdio MCP servers are supported." }
+        }
+        if entry.opt_field("env")?.is_some() {
+            fail Problem { message: "Set MCP environment variables in the launching terminal, outside potato.mcp.json." }
+        }
+        let cmd = entry.field("command")?.as_str()?
+        if cmd.trim().is_empty() || cmd.len() > 4096 || visible(cmd, false) != cmd {
+            fail Problem { message: "Invalid MCP executable." }
+        }
+        let args: Vec<str> = []
+        if entry.opt_field("args")? is .Some(values) {
+            let list = values
+            while list.next_elem()? is .Some(value) {
+                let arg = value.as_str()?
+                if args.len() >= 128 || arg.contains("\0") { fail Problem { message: "Invalid MCP arguments." } }
+                args.push(move arg)
+            }
+        }
+        out.push(McpServer { name, command: cmd, args })
+    }
+    out
+}
+
+priv fn servers(raw: str) -> Vec<McpServer> fails { Problem } {
+    if raw.len() > 65_536 { fail Problem { message: "potato.mcp.json exceeds 64 KiB." } }
+    decode_servers(raw) catch {
+        std.json.Bad { .. } => fail Problem { message: "Malformed potato.mcp.json. Expected mcpServers with command and args." }
+        _ => ?
+    }
+}
+
+priv fn configured_servers() -> Vec<McpServer> needs { std.sys.Fs } fails { Problem } {
+    let raw = file_text("potato.mcp.json") catch {
+        std.sys.IoError { kind: .NotFound, .. } => return []
+        std.sys.IoError { .. } => fail Problem { message: "Cannot read potato.mcp.json." }
+        _ => ?
+    }
+    servers(raw)?
+}
+
+priv struct McpFlow {
+    action: McpAction
+    expected: i64 = 1
+    answer: McpAnswer = McpAnswer {}
+    done: bool = false
+    input: std.bytes.Bytes = std.bytes.Bytes.new()
+    received: u64 = 0
+    frames: u64 = 0
+}
+
+priv fn rpc_line(id: i64, method: str, params: str) -> str fails { jsonrpc.Error } {
+    let req = jsonrpc.Request.with_params_raw(jsonrpc.Id.int(id), method.clone(), params.clone())?
+    let json = jsonrpc.encode_request(req)?
+    // Whitespace between tokens in model-generated arguments may contain LF.
+    let line = json.replace("\r", " ").replace("\n", " ")
+    "$line\n"
+}
+
+priv fn initialize_line() -> str fails { Problem } {
+    let params = r#"{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"potato-code","version":"0.2.0"}}"#
+    rpc_line(1, "initialize", params) catch {
+        jsonrpc.Error { .. } => fail Problem { message: "Unable to encode MCP initialization." }
+    }
+}
+
+priv fn mcp_ready(mut flow: McpFlow, result: std.json.Cursor) -> str
+    fails { Problem, std.json.Bad, jsonrpc.Error } {
+    let version = result.field("protocolVersion")?.as_str()?
+    if version != "2025-11-25" && version != "2025-06-18" && version != "2025-03-26"
+        && version != "2024-11-05" {
+        fail Problem { message: "Unsupported MCP protocol version." }
+    }
+    if !(result.field("capabilities")?.field("tools")?.kind()? is .Object) {
+        fail Problem { message: "Server did not advertise MCP tools." }
+    }
+    let note = jsonrpc.Notification.new("notifications/initialized")
+    let ready = jsonrpc.encode_notification(note)?
+    flow.expected = 2
+    let next = match flow.action {
+        .Discover => rpc_line(2, "tools/list", "{}")?
+        .Invoke(name, args) => rpc_line(2, "tools/call", "{\"name\":${quote(name)},\"arguments\":$args}")?
+    }
+    "$ready\n$next"
+}
+
+priv fn list_page(mut flow: McpFlow, result: std.json.Cursor) -> str
+    fails { Problem, std.json.Bad, jsonrpc.Error } {
+    let tools = result.field("tools")?
+    while tools.next_elem()? is .Some(tool) {
+        let name = tool.field("name")?.as_str()?
+        let schema = tool.field("inputSchema")?
+        let shape = std.text.from_utf8_lossy(schema.raw()?)
+        if !simple_name(name) || schema.field("type")?.as_str()? != "object" || shape.len() > 16_384
+            || flow.answer.tools.len() >= 96 {
+            fail Problem { message: "Invalid or excessive MCP tool definitions." }
+        }
+        for previous in flow.answer.tools {
+            if name == previous.name { fail Problem { message: "Duplicate MCP tool." } }
+        }
+        let description = bounded(tool.str_or("description", "Remote tool")?, 1024)
+        flow.answer.tools.push(McpTool { name, description, shape })
+    }
+    let cursor = result.str_or("nextCursor", "")?
+    if cursor.is_empty() {
+        flow.done = true
+        return ""
+    }
+    if flow.expected >= 17 { fail Problem { message: "MCP catalog exceeded 16 pages." } }
+    flow.expected += 1
+    rpc_line(flow.expected, "tools/list", "{\"cursor\":${quote(cursor)}}")?
+}
+
+priv fn call_output(result: std.json.Cursor) -> ToolResult fails { std.json.Bad } {
+    let failed = result.bool_or("isError", false)?
+    let parts: Vec<str> = []
+    if result.opt_field("content")? is .Some(content) {
+        let items = content
+        while items.next_elem()? is .Some(item) {
+            let kind = item.field("type")?.as_str()?
+            if kind == "text" { parts.push(item.field("text")?.as_str()?) }
+            else { parts.push("[non-text MCP content omitted]") }
+        }
+    }
+    if result.opt_field("structuredContent")? is .Some(data) {
+        parts.push(std.text.from_utf8_lossy(data.raw()?))
+    }
+    if parts.is_empty() { parts.push("[empty MCP result]") }
+    ToolResult { text: limit_result(std.text.join(parts, "\n")), failed }
+}
+
+priv fn mcp_step(mut flow: McpFlow, line: str) -> str fails { Problem, jsonrpc.Error, std.json.Bad } {
+    let msg = jsonrpc.parse_message(line)?
+    match msg {
+        .Notification { .. } => ""
+        .Request { request } => {
+            let reply = if request.method == "ping" { jsonrpc.Response.ok_raw(request.id.clone(), "{}")? }
+                else { jsonrpc.Response.err(request.id.clone(), jsonrpc.RpcError.method_not_found()) }
+            "${jsonrpc.encode_response(reply)?}\n"
+        }
+        .Response { response } => {
+            if response.id != jsonrpc.Id.int(flow.expected) {
+                fail Problem { message: "Unexpected JSON-RPC response ID." }
+            }
+            let raw = match response.outcome {
+                .Error { error } => fail Problem { message: "MCP error ${error.code}: ${visible(bounded(error.message, 512), false)}" }
+                .Result { raw } => raw
+            }
+            let result = one_object(raw)?
+            if flow.expected == 1 { return mcp_ready(mut flow, result)? }
+            if flow.action is .Discover { return list_page(mut flow, result)? }
+            flow.answer.result = call_output(result)?
+            flow.done = true
+            ""
+        }
+    }
+}
+
+// Both the real pipes and offline transcripts feed these exact framing and
+// protocol transitions. Bound the session even if a peer sends only notices.
+priv fn mcp_bytes(mut flow: McpFlow, bytes: [u8]) -> str fails { Problem } {
+    flow.received += bytes.len
+    if flow.received > 2_097_152 { fail Problem { message: "MCP response exceeded 2 MiB." } }
+    let old_size = flow.input.len()
+    flow.input.push_bytes(bytes)
+    let out = ""
+    let start: u64 = 0
+    for i in old_size..flow.input.len() {
+        if flow.input.view_of()[i] != '\n' { continue }
+        if flow.done || flow.frames >= 256 { fail Problem { message: "Unexpected or excessive MCP frames." } }
+        let line = flow.input.to_str_range(start, i) catch {
+            std.Malformed { .. } => fail Problem { message: "Expected UTF-8 MCP output." }
+        }
+        flow.frames += 1
+        let next = mcp_step(mut flow, line) catch {
+            jsonrpc.Error { .. } | std.json.Bad { .. } => fail Problem { message: "Invalid JSON-RPC or MCP payload." }
+            _ => ?
+        }
+        out.push(next)
+        start = i + 1
+    }
+    flow.input.consume(start)
+    out
+}
+
+priv fn run_stdio(server: McpServer, action: McpAction) -> McpAnswer
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Problem, std.sys.IoError } {
+    let cmd = child_command(server.command)?
+    cmd.args = server.args.clone()
+    cmd.timeout_ns = 60_000_000_000
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stderr = .Null
+    let child = std.sys.spawn_io(cmd, opts)?
+    defer std.sys.IoChild.abort(move child)
+    let flow = McpFlow { action: action.clone() }
+    child.write_all(initialize_line()?)?
+    let chunk = std.bytes.Bytes.new()
+    while !flow.done {
+        chunk.clear()
+        if child.read_stdout_within(mut chunk, 30_000_000_000)? == 0 {
+            fail Problem { message: "MCP server closed before replying." }
+        }
+        let next = mcp_bytes(mut flow, chunk)?
+        if !next.is_empty() { child.write_all(next)? }
+    }
+    child.close_stdin()
+    let _ = child.wait_within(1_000_000_000)?
+    move flow.answer
+}
+
+pub layer McpClient.Live: McpClient needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    fn run(server: McpServer, action: McpAction) -> McpAnswer fails { Problem } {
+        run_stdio(server, action) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => fail Problem { message: "MCP server timed out." }
+            std.sys.IoError { kind, .. } => fail Problem { message: "MCP stdio failed ($kind)." }
+            _ => ?
+        }
+    }
+}
+
+priv fn tool_alias(server: str, name: str) -> str {
+    let alias = "mcp__${server}__${name}"
+    if alias.len() <= 64 && !alias.contains(".") && !server.contains("__") && !name.contains("__") {
+        return alias
+    }
+    // Cloud providers restrict their function identifiers to 64 ASCII word
+    // characters and hyphens. The original name is retained for tools/call.
+    let key = std.hash.xxh64("$server/$name", 0)
+    "mcp__tool_$key"
+}
+
+priv fn server_label(server: McpServer) -> str {
+    "${quote(server.command)} ${std.json.encode(server.args)}"
+}
+
+priv fn register_tools(mut ui: Console, mut cfg: Config, server: McpServer, tools: Vec<McpTool>)
+    fails { Problem } {
+    for tool in tools {
+        let alias = tool_alias(server.name, tool.name)
+        for item in ui.mcp {
+            if alias == item.alias { fail Problem { message: "Conflicting MCP tool names." } }
+        }
+        let description = "MCP ${server.name}/${tool.name} (approval required). ${tool.description}"
+        let json = schema(cfg.provider, alias, description, tool.shape)
+        if ui.mcp.len() >= 96 || cfg.mcp_schemas.len() + json.len() > 65_536 {
+            fail Problem { message: "MCP tools exceed the catalog budget." }
+        }
+        if !cfg.mcp_schemas.is_empty() { cfg.mcp_schemas.push(",") }
+        cfg.mcp_schemas.push(json)
+        ui.mcp.push(Registration { alias, server: server.clone(), tool: tool.clone() })
+    }
+}
+
+priv fn setup_mcp(mut ui: Console, mut cfg: Config) needs { std.sys.Fs, std.sys.Stdio, McpClient } fails { Problem } {
+    let configs = configured_servers()?
+    for server in configs {
+        header(ui, "MCP discovery ${server.name}", server_label(server))?
+        if !allow(mut ui, "launch ${server.name} for MCP discovery")? { continue }
+        let answer = McpClient.run(server, .Discover) catch {
+            Problem { message } => {
+                std.sys.Stdio.eprintln("MCP ${server.name}: ${visible(message, false)}")
+                continue
+            }
+        }
+        register_tools(mut ui, mut cfg, server, answer.tools)?
+        output("  ${server.name} advertised ${answer.tools.len()} tools. Use /mcp to list them.\n")?
+    }
+}
+
+priv fn mcp_catalog(items: Vec<Registration>) -> str {
+    if items.is_empty() { return "No approved MCP tools.\n" }
+    let text = ""
+    for item in items {
+        text.push("${item.server.name}/${item.tool.name}  ${visible(item.tool.description, false)}\n")
+    }
+    text
+}
+
+priv fn invoke_mcp(mut ui: Console, alias: str, args: str)
+    -> ToolResult needs { std.sys.Stdio, McpClient } fails { Problem } {
+    for i in 0..ui.mcp.len() {
+        if ui.mcp[i].alias != alias { continue }
+        let server = ui.mcp[i].server.clone()
+        let name = ui.mcp[i].tool.name.clone()
+        let label = "MCP ${server.name}/$name"
+        header(ui, label, "${server_label(server)}  $args")?
+        if !allow(mut ui, label)? { return rejected("MCP call denied. No server was started for this call.") }
+        let answer = McpClient.run(server, .Invoke(name, args.clone()))?
+        return move answer.result
+    }
+    rejected("Unknown or unapproved MCP tool.")
+}

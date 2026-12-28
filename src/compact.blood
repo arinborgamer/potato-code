@@ -18,7 +18,7 @@ priv fn trigger(cfg: Config) -> u64 { cfg.threshold ?? (cfg.window * 85 / 100) }
 
 priv fn estimate(cfg: Config, history: Vec<str>) -> u64 {
     // The encoded messages already contain every tool result and call ID.
-    let bytes = cfg.system.len() + schemas(cfg.provider).len()
+    let bytes = cfg.system.len() + schemas(cfg.provider).len() + cfg.mcp_schemas.len()
     for msg in history { bytes += msg.len() + 1 }
     (bytes + 3) / 4
 }
@@ -104,6 +104,11 @@ priv fn reload_context(mut ui: Console, mut cfg: Config) needs { std.sys.Fs } fa
         ui.session.recent = move saved.session.recent
     }
     cfg.system = system_context(ui.project)
+    ui.skills = discover_skills(ui.project)
+    if !ui.skills.is_empty() {
+        cfg.system.push("\n\n[Available skills — use LoadSkill with the name after /]\n")
+        cfg.system.push(skill_list(ui.skills))
+    }
     if !ui.session.recent.is_empty() {
         cfg.system.push("\n\n[Recently edited paths, most recent first]")
         for path in ui.session.recent {

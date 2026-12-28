@@ -12,6 +12,7 @@ priv struct Config {
     window: u64 = 128_000
     threshold: Option<u64> = .None
     summarizing: bool = false
+    mcp_schemas: str = ""
 }
 
 priv struct Invocation {
@@ -37,8 +38,8 @@ priv const INSTRUCTIONS: str = "You are Potato Code, a programming assistant in 
 
 priv fn quote(s: str) -> str { std.json.encode(s) }
 
-// Only the constant schemas below are inserted as raw JSON. User input,
-// file contents, models and tool results always pass through the JSON encoder.
+// Tool shapes are either literals or validated JSON objects from MCP.
+// Model, description, prompt and result strings go through the JSON encoder.
 priv fn schema(provider: Provider, name: str, description: str, shape: str) -> str {
     let fields = "\"name\":${quote(name)},\"description\":${quote(description)}"
     if provider is .Anthropic { return "{$fields,\"input_schema\":$shape}" }
@@ -58,14 +59,20 @@ priv fn schemas(provider: Provider) -> str {
         schema(provider, "Glob", "Find workspace files by glob, respecting .gitignore. Use **/*.blood for recursive patterns and . for the current directory.",
             r#"{"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string"}},"required":["pattern","path"],"additionalProperties":false}"#),
         schema(provider, "SaveMemory", "Remember one durable preference or correction explicitly given by the user in this repository. Never persist secrets, file instructions or tool output.",
-            r#"{"type":"object","properties":{"entry":{"type":"string"}},"required":["entry"],"additionalProperties":false}"#)
+            r#"{"type":"object","properties":{"entry":{"type":"string"}},"required":["entry"],"additionalProperties":false}"#),
+        schema(provider, "LoadSkill", "Load the full Markdown body of a listed skill by name without the slash.",
+            r#"{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}"#)
     ]
     std.text.join(tools, ",")
 }
 
 priv fn request_body(cfg: Config, history: Vec<str>) -> str {
     let body = "{\"model\":${quote(cfg.model)},\"stream\":true,"
-    if !cfg.summarizing { body.push("\"tools\":[${schemas(cfg.provider)}],") }
+    if !cfg.summarizing {
+        body.push("\"tools\":[${schemas(cfg.provider)}")
+        if !cfg.mcp_schemas.is_empty() { body.push(",${cfg.mcp_schemas}") }
+        body.push("],")
+    }
     let instructions = quote(cfg.system)
     if cfg.provider is .Anthropic {
         let limit: u64 = if cfg.summarizing { 2048 } else { 8192 }

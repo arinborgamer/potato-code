@@ -152,7 +152,7 @@ test "All providers encode prompts models and the full set of structured tools" 
                 assert f.field("parameters")?.field("type")?.as_str()? == "object"
             }
         }
-        assert std.text.join(names, ",") == "ReadFile,EditFile,Grep,Bash,Glob,SaveMemory"
+        assert std.text.join(names, ",") == "ReadFile,EditFile,Grep,Bash,Glob,SaveMemory,LoadSkill"
     }
 }
 
