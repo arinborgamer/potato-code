@@ -8,8 +8,10 @@ Set-StrictMode -Version Latest
 $exe = (Resolve-Path -LiteralPath $Binary).Path
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 $root = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
-$dir = Join-Path $root ('potato-smoke-' + [Guid]::NewGuid().ToString('N'))
-$profileDir = Join-Path $dir 'user'
+$sandboxName = 'potato-smoke-' + [Guid]::NewGuid().ToString('N')
+$sandbox = Join-Path $root $sandboxName
+$dir = Join-Path $sandbox 'workspace'
+$profileDir = Join-Path $sandbox 'user'
 $note = Join-Path $dir 'test file.txt'
 $timeout = [TimeSpan]::FromSeconds(15)
 
@@ -291,6 +293,82 @@ function Test-BrokenResponse([string]$Failure) {
     }
 }
 
+function Test-Context {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $url = 'http://127.0.0.1:' + $listener.LocalEndpoint.Port
+    $opts = @('--provider', 'openai', '--base-url', $url)
+    $policy = Join-Path $dir 'POTATO.md'
+    $stateDir = Join-Path $profileDir '.potato-code'
+    [void][IO.Directory]::CreateDirectory($stateDir)
+    [IO.File]::WriteAllText((Join-Path $stateDir 'POTATO.md'), 'fixture global', $utf8)
+    [IO.File]::WriteAllText($policy, 'before reload', $utf8)
+    [IO.File]::WriteAllText((Join-Path $dir '.gitignore'), 'private*', $utf8)
+    [IO.File]::WriteAllText((Join-Path $dir 'private.txt'), 'excluded', $utf8)
+    [IO.File]::WriteAllText($note, 'untouched', $utf8)
+    git -C $dir init -q -b potato-fixture
+    Confirm-Result ($LASTEXITCODE -eq 0) 'could not initialize fixture repository'
+    $lines = @('/autocompact off','new task','y','/model smaller','/compact focus on testing','/sessions','/context','/quit')
+    $client = Start-Client $opts $lines
+    $req = $null
+    try {
+        $req = Receive-Request $listener $client
+        $system = $req.Body.messages[0].content
+        foreach ($marker in @('potato-fixture','fixture global','before reload','test file.txt')) {
+            Confirm-Result ($system.Contains($marker)) "startup missing $marker ($system)"
+        }
+        Confirm-Result (!$system.Contains('private.txt')) '.gitignore omitted at startup'
+        Start-Response $req
+        Send-Call $req $false 0 Glob @{pattern='*.txt';path='.'}
+        Send-Call $req $false 1 SaveMemory @{entry='Prefer offline checks'}
+        Send-Call $req $false 2 EditFile @{path='test file.txt';old_str='untouched';new_str='updated'}
+        Complete-Response $req $false $true
+        $req = Receive-Request $listener $client
+        Confirm-Result ($req.Body.messages[3].content -ceq 'test file.txt') 'glob missed gitignore'
+        Confirm-Result ($req.Body.messages[4].content.Contains('Saved')) 'memory not saved'
+        Confirm-Result ([IO.File]::ReadAllText($note) -ceq 'updated') 'missing edit'
+        [IO.File]::WriteAllText($policy, 'after reload', $utf8)
+        Start-Response $req
+        Send-Text $req $false 'completed first task'
+        Complete-Response $req $false $false
+        $req = Receive-Request $listener $client
+        Confirm-Result ($req.Body.model -ceq 'smaller') 'new model not in use'
+        Confirm-Result ($req.Body.messages[0].content.Contains('focus on testing')) 'summary focus missing'
+        Confirm-Result ($req.Body.messages[1].content.Contains('completed first task')) 'summary input missing'
+        Confirm-Result ($null -eq $req.Body.PSObject.Properties['tools']) 'summary exposed tools'
+        Start-Response $req
+        Send-Text $req $false 'condensed fixture'
+        Complete-Response $req $false $false
+        $r = Read-Result $client
+        Confirm-Result ($r.Code -eq 0 -and $r.Text.Contains('Compacted context') -and $r.Text.Contains('Auto-compact off')) "compaction $($r.ErrorText)"
+        Confirm-Result (!$r.Text.Contains('condensed fixture')) 'internal summary streamed to console'
+        $id = [regex]::Match($r.Text, '\* ([0-9a-f]{24})  smaller').Groups[1].Value
+        Confirm-Result ($id.Length -eq 24) "no saved session $($r.Text)"
+        Stop-Client $client
+        $client = Start-Client ($opts + '--resume') @('/memory', 'next task', '/quit')
+        $req = Receive-Request $listener $client
+        $messages = $req.Body.messages
+        Confirm-Result ($messages.Count -eq 3 -and $messages[1].content.Contains('condensed fixture')) 'session did not restore compacted history'
+        Confirm-Result ($req.Body.model -ceq 'smaller' -and $messages[2].content -ceq 'next task') 'resume changed model or user message'
+        foreach ($marker in @('Prefer offline checks','after reload','Recently edited paths','test file.txt')) {
+            Confirm-Result ($messages[0].content.Contains($marker)) "reload missing $marker"
+        }
+        Start-Response $req
+        Send-Text $req $false 'resumed OK'
+        Complete-Response $req $false $false
+        $r = Read-Result $client
+        Confirm-Result ($r.Code -eq 0 -and $r.Text.Contains('Prefer offline checks')) "resume $($r.ErrorText)"
+        Test-Invocation ($opts + @('--session',$id)) 0 'No saved preferences' @('/memory clear','/memory','/clear','/quit')
+        $db = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path $stateDir 'sessions.db')))
+        Confirm-Result ($db.StartsWith('SQLite format 3') -and !$db.Contains('fixture-openai')) 'unexpected on-disk session data'
+        Write-Host 'PASS  Git context, Glob, SaveMemory, focused compaction, SQLite resume and session ID'
+    } finally {
+        if ($req) { $req.Socket.Dispose() }
+        $listener.Stop()
+        Stop-Client $client
+    }
+}
+
 [void][IO.Directory]::CreateDirectory($dir)
 try {
     Test-Invocation @('--version') 0 '0.1.0'
@@ -305,8 +383,11 @@ try {
     Test-Conversation anthropic $false
     Test-BrokenResponse '401'
     Test-BrokenResponse 'truncated stream'
+    Test-Context
 } finally {
-    # Only the one fixture and its now-empty parent belong to this test.
-    if ([IO.File]::Exists($note)) { [IO.File]::Delete($note) }
-    [IO.Directory]::Delete($dir, $false)
+    $target = Get-Item -LiteralPath $sandbox -Force
+    if ($target.Name -cne $sandboxName -or $target.LinkType -or
+        $target.Parent.FullName -ne [IO.Path]::TrimEndingDirectorySeparator($root) -or
+        $target.FullName -ne [IO.Path]::GetFullPath($sandbox)) { throw 'Unexpected scratch directory' }
+    Remove-Item -LiteralPath $target.FullName -Recurse -Force
 }

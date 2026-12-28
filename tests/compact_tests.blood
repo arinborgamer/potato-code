@@ -1,0 +1,157 @@
+namespace potato_code
+
+priv layer LlmClient.Compress: LlmClient {
+    fn complete(cfg: Config, history: Vec<str>) -> Reply fails { Problem } {
+        if cfg.summarizing {
+            if history.len() != 1 || !history[0].contains("older detail") || history[0].contains("current request")
+                || request_body(cfg, history).contains("\"tools\":") {
+                fail Problem { message: "Summary must receive only the old transcript and no tool schemas." }
+            }
+            let text = if cfg.system.contains("remember tests") { "focused summary" } else { "carry forward" }
+            return Reply { text, stop_reason: "stop" }
+        }
+        if history.len() != 2 || !history[0].contains("carry forward") || !history[1].contains("current request") {
+            fail Problem { message: "The live request lost its active prompt." }
+        }
+        Reply { text: "continued", stop_reason: "stop" }
+    }
+}
+
+priv layer LlmClient.Inflates: LlmClient {
+    fn complete(_cfg: Config, _history: Vec<str>) -> Reply {
+        Reply { text: std.text.repeat("large", 4000), stop_reason: "stop" }
+    }
+}
+
+priv fn old_turn() -> Vec<str> {
+    [user_message(std.text.repeat("older detail ", 600)), assistant_message(.OpenAI, Reply { text: "old answer" })]
+}
+
+test "Automatic compaction triggers at 85 percent and preserves the active user turn" {
+    provide { OfflineTools, LlmClient.Compress } {
+        let ui = console()
+        let cfg = demo_config(.OpenAI)
+        cfg.window = 2048
+        let history = old_turn()
+        assert trigger(cfg) == 1740
+        assert estimate(cfg, history) >= trigger(cfg)
+        turn(mut ui, mut cfg, mut history, "current request")?
+        assert history.len() == 3 && history[2].contains("continued")
+        assert !std.text.join(history, "").contains("older detail")
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("Compacted context")
+    }
+}
+
+test "Manual focus reloads changed instruction files memory and five persisted recent paths" {
+    provide { OfflineTools, LlmClient.Compress } {
+        let ui = console()
+        ui.project = Project { home: "/home/.potato-code", id: "garden" }
+        ui.session = Session { id: "test" }
+        let cfg = demo_config(.OpenAI)
+        std.sys.write_text("AGENTS.md", "obsolete rules")?
+        cfg.system = system_context(ui.project)
+        let history = old_turn()
+        for file in ["gone", "a", "b", "c", "d", "new.blood"] { track_edit(mut ui.session, file) }
+        checkpoint(ui.project, mut ui.session, cfg, history)?
+        ui.session.recent.clear()
+        std.sys.write_text("AGENTS.md", "current rules")?
+        std.sys.write_text("POTATO.local.md", "local additions")?
+        let _ = save_memory(ui.project, "short answers")?
+        compact_history(mut ui, mut cfg, mut history, 2, "remember tests", false)?
+        assert history.len() == 1 && history[0].contains("focused summary")
+        assert cfg.system.contains("current rules") && !cfg.system.contains("obsolete rules")
+        assert cfg.system.contains("local additions") && cfg.system.contains("short answers")
+        assert cfg.system.contains("new.blood\nd\nc\nb\na") && !cfg.system.contains("gone")
+        assert resume_session(ui.project, cfg, "test")?.history == history
+    }
+}
+
+test "Compaction failure retains all messages, and off bypasses the active client" {
+    provide { OfflineTools, LlmClient.Fails } {
+        let cfg = demo_config(.Anthropic)
+        let ui = console()
+        let history = old_turn()
+        let _ = change_threshold(mut cfg, "1200")?
+        assert usage(cfg, history).contains("1200 tokens")
+        assert (try compact_history(mut ui, mut cfg, mut history, 2, "focus", false)).is_err()
+        assert history == old_turn()
+        let _ = change_threshold(mut cfg, "off")?
+        history.push(user_message("extra"))
+        auto_compact(mut ui, mut cfg, mut history)?
+        assert trigger(cfg) == 0 && history.len() == 3
+        assert (try change_threshold(mut cfg, "0")).is_err()
+        assert (try change_threshold(mut cfg, "2000000")).is_err()
+    }
+}
+
+test "A single tool output over half the window is clipped with a Unicode safe notice" {
+    provide { OfflineTools } {
+        let ui = console()
+        let cfg = demo_config(.OpenAI)
+        cfg.window = 4096
+        let history: Vec<str> = []
+        std.sys.write_text("big", std.text.repeat("🥔", 3000))?
+        let call = Invocation { index: 0, id: "one", name: "ReadFile", args: r#"{"path":"big"}"# }
+        respond(mut ui, cfg, mut history, [call])?
+        let msg = one_object(history[0])?
+        let result = msg.field("content")?.as_str()?
+        assert result.len() <= cfg.window * 2 && result.contains("Tool output truncated")
+        assert msg.field("tool_call_id")?.as_str()? == "one"
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("Tool output truncated")
+    }
+}
+
+test "Two unproductive compactions stop retries and trim tool results without breaking IDs" {
+    provide { OfflineTools, LlmClient.Inflates } {
+        for provider in [Provider.OpenAI, Provider.Anthropic] {
+            let ui = console()
+            let cfg = demo_config(provider)
+            cfg.window = 4096
+            cfg.threshold = .Some(900)
+            std.sys.write_text("note", std.text.repeat("x", 5200))?
+            let call = Invocation { index: 0, id: "request7", name: "ReadFile", args: r#"{"path":"note"}"# }
+            let reply = Reply { calls: [call.clone()], stop_reason: "tool_use" }
+            let history: Vec<str> = [user_message("previous task"), assistant_message(provider, reply)]
+            respond(mut ui, cfg, mut history, [move call])?
+            history.push(assistant_message(provider, Reply { text: "done" }))
+            history.push(user_message("current task"))
+            let before = estimate(cfg, history)
+            auto_compact(mut ui, mut cfg, mut history)?
+            assert ui.stalls == 1 && estimate(cfg, history) == before
+            auto_compact(mut ui, mut cfg, mut history)?
+            assert ui.stalls == 2 && estimate(cfg, history) < before
+            assert history[2].contains("Tool output truncated") && history[2].contains("request7")
+            assert history[1].contains("request7") && history[4].contains("current task")
+            let _ = one_object(history[2])?
+            cfg.threshold = .Some(1)
+            auto_compact(mut ui, mut cfg, mut history)?
+            assert ui.stalls == 2
+        }
+    }
+}
+
+test "CLI session commands change model and threshold and reset independent approvals" {
+    provide { OfflineTools, std.sys.Random.Fixed, LlmClient.Fails, std.sys.Env.Test } {
+        let opts = cli.parse<Options>(["--provider", "ollama", "--context-window", "16384"])?
+        let cfg = configure(opts)?
+        let ui = console()
+        ui.project = Project { home: "/user/.potato-code", id: "test" }
+        let history = start_chat(opts, mut ui, mut cfg)?
+        assert cfg.window == 16_384
+        ui.allow_bash = true
+        ui.allow_edit = true
+        history.push(user_message("saved"))
+        command(opts, mut ui, mut cfg, mut history, "/model choice")?
+        command(opts, mut ui, mut cfg, mut history, "/autocompact 8100")?
+        command(opts, mut ui, mut cfg, mut history, "/context")?
+        command(opts, mut ui, mut cfg, mut history, "/sessions")?
+        assert cfg.model == "choice" && trigger(cfg) == 8100
+        assert std.sys.Stdio.Capture.stdout_text()?.contains(ui.session.id)
+        command(opts, mut ui, mut cfg, mut history, "/clear")?
+        assert history.is_empty() && !ui.allow_bash && !ui.allow_edit
+        let resume = cli.parse<Options>(["--provider", "ollama", "--resume"])?
+        let fresh = configure(resume)?
+        let restored = start_chat(resume, mut ui, mut fresh)?
+        assert restored.len() == 1 && fresh.model == "choice"
+    }
+}

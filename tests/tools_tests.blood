@@ -8,7 +8,7 @@ priv layer Shell.Fixture: Shell {
     }
 }
 
-priv bundle OfflineTools = { std.sys.MemFs, std.sys.Stdio.Capture, Shell.Fixture }
+priv bundle OfflineTools = { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, Shell.Fixture }
 
 priv fn console() -> Console { Console { input: std.bytes.Bytes.new() } }
 

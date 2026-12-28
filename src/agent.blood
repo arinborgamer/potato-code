@@ -39,11 +39,17 @@ priv fn tool_message(provider: Provider, id: str, result: ToolResult) -> str {
     "{\"role\":\"tool\",\"tool_call_id\":$ref_id,\"content\":$content}"
 }
 
-priv fn respond(mut ui: Console, provider: Provider, mut history: Vec<str>, calls: Vec<Invocation>)
+priv fn respond(mut ui: Console, cfg: Config, mut history: Vec<str>, calls: Vec<Invocation>)
     needs { std.sys.Fs, std.sys.Stdio, Shell } fails { Problem } {
+    let provider = cfg.provider
     let results: Vec<str> = []
     for call in calls {
         let result = execute(mut ui, call.name, call.args)
+        let cap = if ui.stalls >= 2 { cfg.window / 4 } else { cfg.window * 2 }
+        if result.text.len() > cap {
+            result.text = fit_result(result.text, cap)
+            output("    Tool output truncated to protect the context window.\n")?
+        }
         let summary = if result.failed { visible(limit_result(result.text), false) }
             else if call.name == "EditFile" { visible(result.text, false) }
             else { "${result.text.len()} bytes returned" }
@@ -59,16 +65,24 @@ priv fn respond(mut ui: Console, provider: Provider, mut history: Vec<str>, call
     }
 }
 
-priv fn turn(mut ui: Console, cfg: Config, mut history: Vec<str>, prompt: str)
-    needs { LlmClient, std.sys.Fs, std.sys.Stdio, Shell } fails { Problem } {
-    let before = history.len()
+priv fn turn(mut ui: Console, mut cfg: Config, mut history: Vec<str>, prompt: str)
+    needs { LlmClient, std.sys.Fs, std.sys.Stdio, std.sys.Clock, Shell } fails { Problem } {
     history.push(user_message(prompt))
     let rounds: u64 = 0
     while rounds <= MAX_ROUNDS {
-        let reply = LlmClient.complete(cfg, history) catch {
+        let revision = ui.session.revision
+        let reply = try {
+            auto_compact(mut ui, mut cfg, mut history)?
+            LlmClient.complete(cfg, history)?
+        } catch {
             err => {
                 // Discard an unanswered prompt, but preserve results of completed actions.
-                if rounds == 0 { history.truncate(before) }
+                if rounds == 0 {
+                    let _ = history.pop() ?? ""
+                    if ui.session.revision != revision {
+                        checkpoint(ui.project, mut ui.session, cfg, history)?
+                    }
+                }
                 fail err
             }
         }
@@ -76,12 +90,14 @@ priv fn turn(mut ui: Console, cfg: Config, mut history: Vec<str>, prompt: str)
         if reply.stop_reason != "tool_use" {
             if reply.text.is_empty() { fail Problem { message: "The provider returned no answer." } }
             history.push(assistant_message(cfg.provider, reply))
+            checkpoint(ui.project, mut ui.session, cfg, history)?
             return
         }
         if rounds == MAX_ROUNDS { break }
         if reply.calls.is_empty() { fail Problem { message: "Provider requested tools without arguments." } }
         history.push(assistant_message(cfg.provider, reply))
-        respond(mut ui, cfg.provider, mut history, reply.calls)?
+        respond(mut ui, cfg, mut history, reply.calls)?
+        checkpoint(ui.project, mut ui.session, cfg, history)?
         rounds += 1
     }
     fail Problem { message: "Stopped after $MAX_ROUNDS rounds of tools. Review the work before continuing." }

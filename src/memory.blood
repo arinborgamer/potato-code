@@ -3,6 +3,32 @@ namespace potato_code
 priv const MEMORY_BYTES: u64 = 25 * 1024
 priv const MEMORY_LINES: u64 = 200
 
+// New state directories are owner-only on POSIX. On Windows the user's
+// profile supplies the inherited ACL. Never follow an existing directory link.
+priv fn private_dir(dir: str) needs { std.sys.Fs } fails { Problem } {
+    if dir.is_empty() { fail Problem { message: "Missing state directory." } }
+    try {
+        if !std.sys.Fs.exists(dir)? {
+            let parent = std.path.parent_in(std.path.host_flavor(), dir) ?? ""
+            if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
+            let created = try {
+                std.sys.Fs.create_dir_mode(dir, 0o700)?
+                true
+            } catch {
+                std.sys.IoError { kind: .Exists, .. } => false
+                _ => ?
+            }
+            if created { return }
+        }
+        if !(std.sys.Fs.lstat(dir)?.kind is .Dir) {
+            fail Problem { message: "Expected a private state directory without links." }
+        }
+    } catch {
+        std.sys.IoError { .. } => fail Problem { message: "Cannot access the Potato Code state directory." }
+        _ => ?
+    }
+}
+
 priv fn memory_dir(project: Project) -> str fails { Problem } {
     if project.home.is_empty() || project.id.is_empty() {
         fail Problem { message: "No repository memory directory." }
@@ -42,8 +68,10 @@ priv fn read_memory(project: Project) -> str needs { std.sys.Fs } fails { Proble
 
 priv fn write_memory(project: Project, text: str) needs { std.sys.Fs } fails { Problem } {
     let dir = memory_dir(project)?
+    private_dir(project.home)?
+    private_dir(std.path.join(project.home, "memory"))?
+    private_dir(dir)?
     try {
-        std.sys.Fs.make_dir_all(dir)?
         std.sys.write_text(std.path.join(dir, "MEMORY.md"), capped_memory(text))?
     } catch {
         std.sys.IoError { .. } => fail Problem { message: "Cannot save repository memory." }

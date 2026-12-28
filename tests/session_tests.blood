@@ -1,0 +1,52 @@
+namespace potato_code
+
+test "SQLite reopens a session on MemFs with bound Unicode history and recent edits" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+        let project = Project { home: "/u/.potato-code", id: "garden" }
+        let cfg = demo_config(.OpenAI)
+        cfg.key = "should not persist"
+        cfg.model = "a'quoted model"
+        let active = new_session()?
+        let history: Vec<str> = [user_message("old\n🥔 'quoted'"), assistant_message(.OpenAI, Reply { text: "yes" })]
+        for path in ["one", "two", "three", "four", "five", "six", "two"] { track_edit(mut active, path) }
+        checkpoint(project, mut active, cfg, history)?
+        assert std.sys.Fs.exists("/u/.potato-code/sessions.db")?
+        let payload = std.text.from_utf8_lossy(std.sys.Fs.read(store_path(project))?)
+        assert payload.starts_with("SQLite format 3")
+        assert !payload.contains("should not persist")
+        let restored = resume_session(project, cfg, "")?
+        assert restored.session.id == active.id && restored.session.revision == 1
+        assert restored.history == history && restored.model == cfg.model
+        assert std.text.join(restored.session.recent, ",") == "two,six,five,four,three"
+        assert list_sessions(project, cfg, active.id)?.contains("* ${active.id}")
+        cfg.model = "next"
+        history.push(user_message("new turn"))
+        checkpoint(project, mut active, cfg, history)?
+        let again = resume_session(project, cfg, active.id)?
+        assert again.history.len() == 3 && again.model == "next" && again.session.revision == 2
+        assert (try checkpoint(project, mut restored.session, cfg, history)).is_err()
+        assert resume_session(project, cfg, active.id)?.history.len() == 3
+    }
+}
+
+test "Session selection is scoped to project provider and endpoint and rejects injected IDs" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let project = Project { home: "/u/.potato-code", id: "garden" }
+        let cfg = demo_config(.OpenAI)
+        let first = Session { id: "first" }
+        let second = Session { id: "second" }
+        checkpoint(project, mut first, cfg, [user_message("one")])?
+        checkpoint(project, mut second, cfg, [user_message("two")])?
+        assert resume_session(project, cfg, "")?.session.id == "second"
+        assert resume_session(project, cfg, "first")?.history[0].contains("one")
+        assert (try resume_session(project, cfg, "' OR 1=1 --")).is_err()
+        project.id = "elsewhere"
+        assert (try resume_session(project, cfg, "first")).is_err()
+        project.id = "garden"
+        cfg.provider = .Ollama
+        assert (try resume_session(project, cfg, "second")).is_err()
+        cfg.provider = .OpenAI
+        cfg.endpoint = "http://localhost:8888"
+        assert (try resume_session(project, cfg, "")).is_err()
+    }
+}

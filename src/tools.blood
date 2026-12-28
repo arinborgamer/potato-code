@@ -359,7 +359,9 @@ priv fn run_tool(mut ui: Console, call: ToolCall) -> ToolResult
         }
         .EditFile(path, old, fresh) => {
             header(ui, "EditFile", path)?
-            ToolResult { text: edit_file(mut ui, path, old, fresh)? }
+            let text = edit_file(mut ui, path, old, fresh)?
+            track_edit(mut ui.session, std.path.normalize(path.replace("\\", "/")))
+            ToolResult { text }
         }
         .Grep(pattern, path) => {
             header(ui, "Grep", "$pattern  in $path")?

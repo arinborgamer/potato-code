@@ -1,0 +1,154 @@
+namespace potato_code
+
+/// A session belongs to a single repository, provider and endpoint. Approvals,
+/// API keys and expanded system prompts never enter the session table.
+priv struct Session {
+    id: str = ""
+    revision: i64 = 0
+    recent: Vec<str> = []
+}
+
+priv struct Resume {
+    session: Session
+    model: str
+    history: Vec<str>
+}
+
+priv const DB_SCHEMA: str = "CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, repo TEXT NOT NULL, provider TEXT NOT NULL, endpoint TEXT NOT NULL, model TEXT NOT NULL, updated INTEGER NOT NULL, revision INTEGER NOT NULL, history TEXT NOT NULL, recent TEXT NOT NULL)"
+
+priv fn new_session() -> Session needs { std.sys.Random } fails { Problem } {
+    let bytes = std.sys.Random.bytes(12) catch {
+        std.os.Errno { .. } => fail Problem { message: "Cannot allocate a session ID." }
+    }
+    Session { id: std.text.to_hex(bytes) }
+}
+
+priv fn provider_name(provider: Provider) -> str {
+    match provider {
+        .Anthropic => "anthropic"
+        .OpenAI => "openai"
+        .Ollama => "ollama"
+    }
+}
+
+priv fn store_path(project: Project) -> str { std.path.join(project.home, "sessions.db") }
+
+priv fn session_error(err: bsqlite.Error) -> Problem {
+    Problem { message: "Session database error ($err). Check access to ~/.potato-code/sessions.db." }
+}
+
+priv fn db_text(rows: bsqlite.RowSet, row: u64, col: u64) -> str fails { Problem } {
+    if rows.cell(row, col) is .Some(value) {
+        if value.as_str() is .Some(text) { return text }
+    }
+    fail Problem { message: "Invalid session database field." }
+}
+
+priv fn session_params(project: Project, cfg: Config) -> Vec<bsqlite.OwnedVal> {
+    [bsqlite.OwnedVal.text(project.id), bsqlite.OwnedVal.text(provider_name(cfg.provider)),
+        bsqlite.OwnedVal.text(cfg.endpoint)]
+}
+
+// Only hold the writer lease during a checkpoint. A revision comparison keeps
+// two shells resuming the same chat from silently overwriting each other.
+priv fn checkpoint(project: Project, mut session: Session, cfg: Config, history: Vec<str>)
+    needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+    if session.id.is_empty() || history.is_empty() { return }
+    private_dir(project.home)?
+    let params = session_params(project, cfg)
+    params.push(bsqlite.OwnedVal.text(session.id))
+    params.push(bsqlite.OwnedVal.text(cfg.model))
+    params.push(.Int(std.sys.Clock.wall().ns))
+    params.push(bsqlite.OwnedVal.text(std.json.encode(history)))
+    params.push(bsqlite.OwnedVal.text(std.json.encode(session.recent)))
+    let insert = "INSERT INTO sessions (repo,provider,endpoint,id,model,updated,history,recent,revision) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,1)"
+    let update = "UPDATE sessions SET model=?5, updated=?6, history=?7, recent=?8, revision=revision+1 WHERE repo=?1 AND provider=?2 AND endpoint=?3 AND id=?4 AND revision=?9"
+    let sql = if session.revision == 0 { insert } else {
+        params.push(.Int(session.revision))
+        update
+    }
+    let count = try {
+        let db = bsqlite.Database.open_rw(store_path(project))?
+        defer bsqlite.Database.close(move db)
+        let _ = db.exec(DB_SCHEMA)?
+        db.exec_params(sql, params.view_of())?
+    } catch {
+        err => fail session_error(err)
+    }
+    if count != 1 {
+        fail Problem { message: "Session changed in another process. Resume it again or use /clear." }
+    }
+    session.revision += 1
+}
+
+priv fn fetch_sessions(project: Project, cfg: Config, id: str, listing_only: bool) -> bsqlite.RowSet
+    needs { std.sys.Fs } fails { Problem } {
+    private_dir(project.home)?
+    let params = session_params(project, cfg)
+    let columns = if listing_only { "id,model,revision" } else { "id,model,revision,history,recent" }
+    let sql = "SELECT $columns FROM sessions WHERE repo=?1 AND provider=?2 AND endpoint=?3"
+    if !id.is_empty() {
+        params.push(bsqlite.OwnedVal.text(id))
+        sql.push(" AND id=?4")
+    }
+    sql.push(" ORDER BY updated DESC, rowid DESC")
+    if listing_only { sql.push(" LIMIT 30") } else { sql.push(" LIMIT 1") }
+    try {
+        let db = bsqlite.Database.open_rw(store_path(project))?
+        defer bsqlite.Database.close(move db)
+        let _ = db.exec(DB_SCHEMA)?
+        db.query_params(sql, params.view_of())?
+    } catch {
+        err => fail session_error(err)
+    }
+}
+
+priv fn list_sessions(project: Project, cfg: Config, current: str) -> str
+    needs { std.sys.Fs } fails { Problem } {
+    let rows = fetch_sessions(project, cfg, "", true)?
+    if rows.is_empty() { return "No sessions for this repository and provider endpoint.\n" }
+    let out = "Recent sessions (newest first)\n"
+    for i in 0..rows.len() {
+        let id = db_text(rows, i, 0)?
+        let model = db_text(rows, i, 1)?
+        let mark = if id == current { "*" } else { " " }
+        out.push("$mark ${visible(id, false)}  ${visible(model, false)}\n")
+    }
+    out
+}
+
+priv fn decode_strings(raw: str) -> Vec<str> fails { Problem } {
+    std.json.decode<Vec<str>>(raw) catch {
+        std.json.Bad { .. } => fail Problem { message: "Malformed session data." }
+    }
+}
+
+priv fn resume_session(project: Project, cfg: Config, wanted: str) -> Resume
+    needs { std.sys.Fs } fails { Problem } {
+    let rows = fetch_sessions(project, cfg, wanted, false)?
+    if rows.is_empty() { fail Problem { message: "No matching session for this repository and provider endpoint." } }
+    let id = db_text(rows, 0, 0)?
+    let model = db_text(rows, 0, 1)?
+    let .Some(value) = rows.cell(0, 2) else { fail Problem { message: "Missing session revision." } }
+    let revision = value.as_i64() ?? 0
+    let history = decode_strings(db_text(rows, 0, 3)?)?
+    let recent = decode_strings(db_text(rows, 0, 4)?)?
+    if revision < 1 || recent.len() > 5 || model.is_empty() || visible(model, false) != model {
+        fail Problem { message: "Invalid session metadata." }
+    }
+    for msg in history {
+        let _ = one_object(msg) catch {
+            std.json.Bad { .. } => fail Problem { message: "Invalid message in session." }
+            _ => ?
+        }
+    }
+    Resume { session: Session { id, revision, recent }, model, history }
+}
+
+priv fn track_edit(mut session: Session, path: str) {
+    let ordered: Vec<str> = [path.clone()]
+    for previous in session.recent {
+        if previous != path && ordered.len() < 5 { ordered.push(previous.clone()) }
+    }
+    session.recent = move ordered
+}

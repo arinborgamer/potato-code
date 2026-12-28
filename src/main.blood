@@ -9,6 +9,12 @@ pub struct Options {
     model: Option<str>
     @cli.Command(long: "base-url", help: "API root or versioned base URL")
     base_url: Option<str>
+    @cli.Command(help: "Resume the latest session for this repository and provider endpoint")
+    resume: bool
+    @cli.Command(help: "Resume a saved session by ID (see /sessions)")
+    session: Option<str>
+    @cli.Command(long: "context-window", help: "Override the local context budget in tokens")
+    context_window: Option<str>
     @cli.Command(long: "no-color", help: "Disable ANSI styling")
     no_color: bool
     @cli.Command(help: "Force ANSI styling even when output is redirected")
@@ -64,51 +70,117 @@ priv fn configure(opts: Options) -> Config needs { std.sys.Env } fails { Problem
         if url.path == "/" { endpoint.push("/v1") }
         endpoint.push(suffix)
     }
-    Config { provider, model, endpoint, key }
+    let window = window_for(opts, provider, model)?
+    Config { provider, model, endpoint, key, window }
+}
+
+priv fn window_for(opts: Options, provider: Provider, model: str) -> u64 fails { Problem } {
+    let .Some(value) = opts.context_window else { return model_window(provider, model) }
+    let n = std.num.parse_u64(value) ?? 0
+    if n < 1024 || n > 2_000_000 {
+        fail Problem { message: "Choose --context-window from 1024 to 2000000 tokens." }
+    }
+    n
+}
+
+priv fn start_chat(opts: Options, mut ui: Console, mut cfg: Config) -> Vec<str>
+    needs { std.sys.Fs, std.sys.Random } fails { Problem } {
+    if opts.session is .Some(id) {
+        if opts.resume || id.trim().is_empty() {
+            fail Problem { message: "Use either --resume or --session <id>." }
+        }
+    }
+    let history: Vec<str> = []
+    if opts.resume || opts.session.is_some() {
+        let saved = resume_session(ui.project, cfg, opts.session ?? "")?
+        ui.session = move saved.session
+        history = move saved.history
+        if opts.model.is_none() {
+            cfg.model = move saved.model
+            cfg.window = window_for(opts, cfg.provider, cfg.model)?
+        }
+    } else {
+        ui.session = new_session()?
+    }
+    reload_context(mut ui, mut cfg)?
+    history
+}
+
+priv const HELP: str = "Enter a task on one line. /quit exits.\n/context shows token usage. /autocompact <tokens|off> changes the threshold.\n/compact [focus] summarizes the conversation and reloads repository context.\n/sessions lists saved IDs. /model <name> switches model. /clear starts a fresh session.\n/memory shows preferences. /memory clear removes them from local memory.\nReadFile, Grep and Glob can share workspace data with the provider.\nEditFile and Bash ask first. 'always' trusts that tool until /clear or exit.\n"
+
+priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Vec<str>, prompt: str)
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, LlmClient } fails { Problem } {
+    let end = prompt.find(" ") ?? prompt.len()
+    let name = prompt[..end].clone()
+    let arg = prompt[end..].trim()
+    if name == "/help" {
+        output(HELP)?
+    } else if name == "/context" {
+        output(usage(cfg, history))?
+    } else if name == "/autocompact" {
+        let status = change_threshold(mut cfg, arg)?
+        ui.stalls = 0
+        output(status)?
+    } else if name == "/compact" {
+        let count = history.len()
+        compact_history(mut ui, mut cfg, mut history, count, arg, false)?
+    } else if name == "/sessions" {
+        output(list_sessions(ui.project, cfg, ui.session.id)?)?
+    } else if name == "/model" {
+        if arg.is_empty() || arg.len() > 512 || visible(arg, false) != arg {
+            fail Problem { message: "Use /model <name>." }
+        }
+        cfg.model = arg.clone()
+        cfg.window = window_for(opts, cfg.provider, arg)?
+        if trigger(cfg) > cfg.window { cfg.threshold = .None }
+        ui.stalls = 0
+        checkpoint(ui.project, mut ui.session, cfg, history)?
+        output("Model $arg\n")?
+    } else if prompt == "/memory clear" {
+        write_memory(ui.project, "")?
+        reload_context(mut ui, mut cfg)?
+        output("Cleared repository memory.\n")?
+    } else if prompt == "/memory" {
+        let saved = read_memory(ui.project)?
+        if saved.is_empty() { output("No saved preferences for this repository.\n")? }
+        else { output(visible(saved, true))? }
+    } else if prompt == "/clear" {
+        history.clear()
+        ui.session = new_session()?
+        ui.allow_edit = false
+        ui.allow_bash = false
+        ui.stalls = 0
+        reload_context(mut ui, mut cfg)?
+        output("Cleared conversation and approvals. Previous sessions remain available.\n")?
+    } else {
+        fail Problem { message: "Unknown command. Use /help." }
+    }
 }
 
 priv fn repl(opts: Options) -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, LlmClient, Shell, GitInfo } fails { Problem } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Random, LlmClient, Shell, GitInfo } fails { Problem } {
     let cfg = configure(opts)?
     let tty = std.sys.Stdio.is_tty(0)
     let color = !opts.no_color && (opts.color || (std.sys.Stdio.is_tty(1) && std.sys.Env.var("NO_COLOR").is_none()))
     let ui = Console { input: std.bytes.Bytes.new(), color, project: discover()? }
-    cfg.system = system_context(ui.project)
+    let history = start_chat(opts, mut ui, mut cfg)?
     let title = paint(color, "1;33", "Potato Code")
     let label = paint(color, "2", "${opts.provider} / ${cfg.model}  ·  /help")
     output("$title  $label\n")?
-    let history: Vec<str> = []
+    if !history.is_empty() { output("Resumed ${visible(ui.session.id, false)}\n")? }
     loop {
         if tty { output(paint(color, "1;33", "\n> "))? }
         let .Some(line) = read_line(mut ui)? else { break }
         let prompt = line.trim()
         if prompt.is_empty() { continue }
         if prompt == "/quit" || prompt == "/exit" { break }
-        if prompt == "/memory" || prompt == "/memory clear" {
-            if prompt == "/memory clear" {
-                write_memory(ui.project, "")?
-                cfg.system = system_context(ui.project)
-                output("Cleared repository memory.\n")?
+        try {
+            if prompt.starts_with("/") {
+                command(opts, mut ui, mut cfg, mut history, prompt)?
             } else {
-                let saved = read_memory(ui.project)?
-                if saved.is_empty() { output("No saved preferences for this repository.\n")? }
-                else { output(visible(saved, true))? }
+                turn(mut ui, mut cfg, mut history, prompt)?
             }
-            continue
-        }
-        if prompt == "/clear" {
-            history.clear()
-            ui.allow_edit = false
-            ui.allow_bash = false
-            output("Cleared conversation and approvals.\n")?
-            continue
-        }
-        if prompt == "/help" {
-            output("/memory shows saved preferences. /memory clear removes them for this repository.\n")?
-            output("Enter a task on one line. /clear resets history and approvals. /quit exits.\nReadFile and Grep can share workspace text with the provider.\nEditFile and Bash ask first. 'always' trusts that tool for this session.\n")?
-            continue
-        }
-        turn(mut ui, cfg, mut history, prompt) catch {
+        } catch {
             Problem { message } => {
                 std.sys.Stdio.eprintln("\nPotato Code: $message")
                 if !tty { return 1 }

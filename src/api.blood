@@ -9,6 +9,9 @@ priv struct Config {
     endpoint: str
     key: str = ""
     system: str = INSTRUCTIONS
+    window: u64 = 128_000
+    threshold: Option<u64> = .None
+    summarizing: bool = false
 }
 
 priv struct Invocation {
@@ -61,10 +64,12 @@ priv fn schemas(provider: Provider) -> str {
 }
 
 priv fn request_body(cfg: Config, history: Vec<str>) -> str {
-    let body = "{\"model\":${quote(cfg.model)},\"stream\":true,\"tools\":[${schemas(cfg.provider)}],"
+    let body = "{\"model\":${quote(cfg.model)},\"stream\":true,"
+    if !cfg.summarizing { body.push("\"tools\":[${schemas(cfg.provider)}],") }
     let instructions = quote(cfg.system)
     if cfg.provider is .Anthropic {
-        body.push("\"max_tokens\":8192,\"system\":$instructions,\"messages\":[")
+        let limit: u64 = if cfg.summarizing { 2048 } else { 8192 }
+        body.push("\"max_tokens\":$limit,\"system\":$instructions,\"messages\":[")
     } else {
         body.push("\"messages\":[{\"role\":\"system\",\"content\":$instructions},")
     }
@@ -77,11 +82,12 @@ priv struct StreamState {
     reply: Reply = Reply {}
     parser: http.SseParser = http.SseParser.new()
     done: bool = false
+    silent: bool = false
 }
 
 priv fn token(mut state: StreamState, text: str) needs { std.sys.Stdio } fails { Problem } {
     if text.is_empty() { return }
-    stream_text(text)?
+    if !state.silent { stream_text(text)? }
     state.reply.text.push(text)
 }
 
@@ -252,11 +258,11 @@ priv fn curl_input(cfg: Config, body: str) -> str fails { Problem } {
     input
 }
 
-priv fn exchange(mut child: std.sys.IoChild, provider: Provider, input: str)
+priv fn exchange(mut child: std.sys.IoChild, cfg: Config, input: str)
     -> StreamState needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Problem, std.json.Bad } {
     child.write_all(input)?
     child.close_stdin()
-    let state = StreamState {}
+    let state = StreamState { silent: cfg.summarizing }
     let buf = std.bytes.Bytes.new()
     let total: u64 = 0
     loop {
@@ -265,7 +271,7 @@ priv fn exchange(mut child: std.sys.IoChild, provider: Provider, input: str)
         if count == 0 { break }
         total += count
         if total > 16_777_216 { fail Problem { message: "Response exceeds 16 MiB." } }
-        ingest(mut state, provider, buf)?
+        ingest(mut state, cfg.provider, buf)?
     }
     state
 }
@@ -282,7 +288,7 @@ priv fn curl_request(cfg: Config, history: Vec<str>) -> Reply
     ]
     cmd.timeout_ns = 185_000_000_000
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
-    let state = exchange(mut child, cfg.provider, input) catch {
+    let state = exchange(mut child, cfg, input) catch {
         err => {
             std.sys.IoChild.abort(move child)
             fail err

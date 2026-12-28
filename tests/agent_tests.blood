@@ -30,7 +30,7 @@ priv layer LlmClient.Script: LlmClient {
     }
 }
 
-priv layer LlmClient.Fails: LlmClient {
+pub layer LlmClient.Fails: LlmClient {
     fn complete(_cfg: Config, _history: Vec<str>) -> Reply fails { Problem } {
         fail Problem { message: "offline" }
     }
@@ -51,7 +51,7 @@ test "Anthropic groups result blocks in order and preserves history across turns
         std.sys.write_text("note", "original\n")?
         std.sys.Stdio.Capture.feed_text("y\ny\n")
         let history: Vec<str> = []
-        turn(mut ui, cfg, mut history, "fix it")?
+        turn(mut ui, mut cfg, mut history, "fix it")?
         assert std.sys.Fs.read_text("note")? == "revised\n"
         assert history.len() == 6
         let body = request_body(cfg, history)
@@ -67,7 +67,7 @@ test "Anthropic groups result blocks in order and preserves history across turns
         assert results.index(1)?.field("tool_use_id")?.as_str()? == "id2"
         assert results.index(1)?.field("is_error")?.as_bool()?
         assert messages.index(4)?.field("content")?.index(0)?.field("tool_use_id")?.as_str()? == "id3"
-        turn(mut ui, cfg, mut history, "what did you change?")?
+        turn(mut ui, mut cfg, mut history, "what did you change?")?
         assert history.len() == 8 && history[7].contains("remembered")
     }
 }
@@ -79,7 +79,7 @@ test "OpenAI tool messages preserve IDs failures and serialized arguments" {
         std.sys.write_text("note", "original")?
         std.sys.Stdio.Capture.feed_text("y\ny\n")
         let history: Vec<str> = []
-        turn(mut ui, cfg, mut history, "go")?
+        turn(mut ui, mut cfg, mut history, "go")?
         assert history.len() == 7 && history[6].contains("done")
         let body = request_body(cfg, history)
         let doc = one_object(body)?
@@ -100,7 +100,8 @@ test "Provider failures leave prior complete messages intact" {
     provide { OfflineTools, LlmClient.Fails } {
         let ui = console()
         let history: Vec<str> = [user_message("earlier")]
-        assert (try turn(mut ui, demo_config(.Anthropic), mut history, "not delivered")).is_err()
+        let cfg = demo_config(.Anthropic)
+        assert (try turn(mut ui, mut cfg, mut history, "not delivered")).is_err()
         assert history.len() == 1 && history[0].contains("earlier")
     }
 }
@@ -109,7 +110,8 @@ test "A runaway model cannot exceed the per-turn round budget" {
     provide { OfflineTools, LlmClient.Repeats } {
         let ui = console()
         let history: Vec<str> = []
-        assert (try turn(mut ui, demo_config(.OpenAI), mut history, "again")).is_err()
+        let cfg = demo_config(.OpenAI)
+        assert (try turn(mut ui, mut cfg, mut history, "again")).is_err()
         assert history.len() == 33
         assert history[32].contains("not found")
     }
