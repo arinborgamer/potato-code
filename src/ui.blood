@@ -6,6 +6,7 @@ priv struct Problem { message: str }
 /// complete lines, or just the first few bytes of a Unicode character, per read.
 priv struct Console {
     input: std.bytes.Bytes
+    project: Project = Project {}
     color: bool = false
     allow_edit: bool = false
     allow_bash: bool = false

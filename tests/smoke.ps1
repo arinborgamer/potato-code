@@ -9,6 +9,7 @@ $exe = (Resolve-Path -LiteralPath $Binary).Path
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 $root = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $dir = Join-Path $root ('potato-smoke-' + [Guid]::NewGuid().ToString('N'))
+$profileDir = Join-Path $dir 'user'
 $note = Join-Path $dir 'test file.txt'
 $timeout = [TimeSpan]::FromSeconds(15)
 
@@ -33,6 +34,8 @@ function Start-Client([string[]]$Options, [string[]]$Lines, [bool]$WithKeys = $t
     $info.StandardInputEncoding = $utf8
     foreach ($value in $Options) { $info.ArgumentList.Add($value) }
     $info.Environment['NO_PROXY'] = '*'
+    $info.Environment['HOME'] = $profileDir
+    $info.Environment['USERPROFILE'] = $profileDir
     $info.Environment['ANTHROPIC_API_KEY'] = if ($WithKeys) { 'fixture-claude' } else { '' }
     $info.Environment['OPENAI_API_KEY'] = if ($WithKeys) { 'fixture-openai' } else { '' }
     $p = [Diagnostics.Process]::Start($info)
@@ -174,7 +177,7 @@ function Confirm-Request($Request, [string]$Provider) {
     $api = if ($Provider -eq 'anthropic') { 'messages' } else { 'chat/completions' }
     Confirm-Result ($Request.Headers.StartsWith("POST /v1/$api HTTP/")) "$Provider request path"
     Confirm-Result ($Request.Body.model -ceq 'fixture-model') 'model not forwarded'
-    Confirm-Result ($Request.Body.stream -and $Request.Body.tools.Count -eq 4) 'expected streaming and four schemas'
+    Confirm-Result ($Request.Body.stream -and $Request.Body.tools.Count -eq 6) 'expected streaming and six schemas'
     if ($Provider -eq 'anthropic') {
         Confirm-Result ($Request.Headers -match '(?im)^x-api-key: fixture-claude\r?$') 'missing Anthropic auth'
         Confirm-Result ($Request.Headers -match '(?im)^anthropic-version: 2023-06-01\r?$') 'missing API version'

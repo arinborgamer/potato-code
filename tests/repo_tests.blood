@@ -1,0 +1,100 @@
+namespace potato_code
+
+priv layer GitInfo.Sample: GitInfo {
+    fn status() -> str { "## feature/plants\n M tuber.blood" }
+}
+
+test "Startup context loads global and local policy plus a compact Git snapshot" {
+    provide { OfflineTools, GitInfo.Sample, std.sys.Env.Test } {
+        std.sys.Env.Test.set("USERPROFILE", "/home/user")
+        std.sys.Env.Test.set("HOME", "/home/user")
+        std.sys.Fs.make_dir_all("/home/user/.potato-code")?
+        std.sys.Fs.make_dir_all(".git")?
+        std.sys.Fs.make_dir_all("private")?
+        std.sys.Fs.make_dir_all("src")?
+        std.sys.write_text(".gitignore", "private/\n*.bin\n")?
+        std.sys.write_text("tuber.bin", "unseen")?
+        std.sys.write_text("/home/user/.potato-code/POTATO.md", "Global preferences")?
+        std.sys.write_text("POTATO.md", "Root rules")?
+        std.sys.write_text("AGENTS.md", "Agent guidance")?
+        std.sys.write_text("CLAUDE.md", "Team choices")?
+        std.sys.write_text("POTATO.local.md", "Personal overrides")?
+        let project = discover()?
+        let cfg = demo_config(.Anthropic)
+        cfg.system = system_context(project)
+        let request = one_object(request_body(cfg, [user_message("hi")]))?
+        let system = request.field("system")?.as_str()?
+        for phrase in ["Global preferences", "Root rules", "Agent guidance", "Team choices",
+            "Personal overrides", "## feature/plants", " M tuber.blood", "src/"] {
+            assert system.contains(phrase)
+        }
+        assert !system.contains("private/") && !system.contains("tuber.bin")
+        assert !system.contains(".git/")
+        assert project.id == discover()?.id
+    }
+}
+
+test "Glob applies nested ignore negation and ancestor rules and returns sorted relative paths" {
+    provide { OfflineTools } {
+        let ui = console()
+        std.sys.Fs.make_dir_all("src/nested")?
+        std.sys.Fs.make_dir_all("build")?
+        std.sys.write_text(".gitignore", "build/\n*.bak\nsrc/skip.blood\n")?
+        std.sys.write_text("src/.gitignore", "nested/*.blood\n!nested/use.blood\n")?
+        for path in ["a.blood", "src/good.blood", "src/nested/use.blood", "src/nested/no.blood",
+            "src/skip.blood", "src/o.bak", "build/log.blood", ".env", "file.key"] {
+            std.sys.write_text(path, "text")?
+        }
+        let all = execute(mut ui, "Glob", r#"{"pattern":"**/*.blood","path":"."}"#)
+        assert !all.failed
+        assert all.text == "a.blood\nsrc/good.blood\nsrc/nested/use.blood"
+        assert listing("*.blood", "src", false)? == "src/good.blood\nsrc/nested/use.blood"
+        assert listing("*", "src/nested", false)? == "src/nested/use.blood"
+        assert listing("*", "build", false)? == "No matches."
+        let any = listing("*", ".", false)?
+        assert !any.contains(".bak") && !any.contains(".env") && !any.contains("file.key")
+        assert execute(mut ui, "Glob", r#"{"pattern":"*","path":".."}"#).failed
+        assert execute(mut ui, "Glob", r#"{"pattern":"","path":"."}"#).failed
+        assert execute(mut ui, "Glob", r#"{"pattern":"*","path":"missing"}"#).failed
+        assert execute(mut ui, "Glob", r#"{"pattern":"*","path":".","other":1}"#).failed
+    }
+}
+
+test "SaveMemory deduplicates and persists only within the current repository" {
+    provide { OfflineTools, GitInfo.Sample } {
+        let ui = console()
+        ui.project = project_at("/user/.potato-code")?
+        let a = execute(mut ui, "SaveMemory", r#"{"entry":"Prefer focused fixes 🥔"}"#)
+        assert !a.failed
+        assert !execute(mut ui, "SaveMemory", r#"{"entry":"Prefer focused fixes 🥔"}"#).failed
+        assert execute(mut ui, "SaveMemory", r#"{"entry":"many\nlines"}"#).failed
+        assert execute(mut ui, "SaveMemory", r#"{"entry":" "}"#).failed
+        let second = project_at("/user/.potato-code")?
+        let path = "/user/.potato-code/memory/${second.id}/MEMORY.md"
+        assert std.sys.Fs.read_text(path)? == "- Prefer focused fixes 🥔\n"
+        assert system_context(second).contains("Prefer focused fixes 🥔")
+        let other = Project { home: "/user/.potato-code", id: "other" }
+        assert read_memory(other)?.is_empty()
+        write_memory(second, "")?
+        assert read_memory(second)?.is_empty()
+        assert !system_context(second).contains("Prefer focused fixes 🥔")
+    }
+}
+
+test "Memory keeps at most 200 whole recent lines and 25 KiB on disk and in prompts" {
+    provide { std.sys.MemFs } {
+        let project = Project { home: "/user/.potato-code", id: "test" }
+        let text = ""
+        for i in 0..220 { text.push("line $i\n") }
+        write_memory(project, text)?
+        let recent = read_memory(project)?
+        assert recent.lines_views().len() == 200
+        assert recent.starts_with("line 20\n") && recent.ends_with("line 219\n")
+        let large = std.text.repeat("🥔", 6398)
+        let _ = save_memory(project, large)?
+        let stored = std.sys.Fs.read_text("/user/.potato-code/memory/test/MEMORY.md")?
+        assert stored.len() <= 25_600 && stored.ends_with("$large\n")
+        assert read_memory(project)? == stored
+        assert (try save_memory(project, std.text.repeat("a", 25_600))).is_err()
+    }
+}

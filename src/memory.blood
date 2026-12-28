@@ -1,0 +1,65 @@
+namespace potato_code
+
+priv const MEMORY_BYTES: u64 = 25 * 1024
+priv const MEMORY_LINES: u64 = 200
+
+priv fn memory_dir(project: Project) -> str fails { Problem } {
+    if project.home.is_empty() || project.id.is_empty() {
+        fail Problem { message: "No repository memory directory." }
+    }
+    std.path.join(std.path.join(project.home, "memory"), project.id)
+}
+
+// Keep the newest whole lines. A save never cuts a UTF-8 character or leaves
+// half of a discarded preference in the next session's prompt.
+priv fn capped_memory(text: str) -> str {
+    let lines = text.lines_views()
+    let start = lines.len()
+    let size: u64 = 0
+    while start > 0 && lines.len() - start < MEMORY_LINES {
+        let next = lines[start - 1].len() + 1
+        if size + next > MEMORY_BYTES { break }
+        start -= 1
+        size += next
+    }
+    let out = ""
+    for i in start..lines.len() {
+        out.push(lines[i])
+        out.push("\n")
+    }
+    out
+}
+
+priv fn read_memory(project: Project) -> str needs { std.sys.Fs } fails { Problem } {
+    let path = std.path.join(memory_dir(project)?, "MEMORY.md")
+    let body = file_text(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return ""
+        std.sys.IoError { .. } => fail Problem { message: "Cannot read repository memory." }
+        _ => ?
+    }
+    capped_memory(body)
+}
+
+priv fn write_memory(project: Project, text: str) needs { std.sys.Fs } fails { Problem } {
+    let dir = memory_dir(project)?
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text(std.path.join(dir, "MEMORY.md"), capped_memory(text))?
+    } catch {
+        std.sys.IoError { .. } => fail Problem { message: "Cannot save repository memory." }
+    }
+}
+
+priv fn save_memory(project: Project, entry: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let clean = entry.trim()
+    if clean.is_empty() || clean.len() + 3 > MEMORY_BYTES || visible(clean, false) != clean {
+        fail Problem { message: "Memory must be one nonempty line of plain text under 25 KiB." }
+    }
+    let old = read_memory(project)?
+    let item = "- $clean"
+    for line in old.lines_views() {
+        if line == item { return "Already in repository memory." }
+    }
+    write_memory(project, "$old$item\n")?
+    "Saved to repository memory."
+}

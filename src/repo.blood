@@ -1,0 +1,165 @@
+namespace potato_code
+
+/// Filesystem authority for tools remains the launch directory even when the
+/// worktree and its instructions live higher in the directory tree.
+priv struct Project {
+    home: str = ""
+    root: str = "."
+    id: str = ""
+    git: str = ""
+}
+
+priv service GitInfo {
+    fn status() -> str
+}
+
+pub layer GitInfo.Live: GitInfo needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    fn status() -> str {
+        let cmd = child_command("git") ?? return ""
+        cmd.args = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "color.status=false",
+            "status", "--short", "--branch", "--ignore-submodules=all", "--untracked-files=normal"]
+        cmd.timeout_ns = 3_000_000_000
+        let report = std.sys.Process.run(cmd) ?? return ""
+        bounded(report.stdout.trim_end(), 2048)
+    }
+}
+
+priv fn bounded(text: str, budget: u64) -> str {
+    if text.len() <= budget { return text.clone() }
+    let end = text.floor_char_boundary(budget)
+    "${text[..end]}\n[truncated]"
+}
+
+priv fn repo_root(cwd: str) -> str needs { std.sys.Fs } {
+    let dir = cwd.clone()
+    loop {
+        if std.sys.Fs.exists(std.path.join(dir, ".git")) ?? false { return dir }
+        let parent = std.path.parent_in(std.path.host_flavor(), dir) ?? break
+        if parent.is_empty() || parent == dir { break }
+        dir = move parent
+    }
+    cwd.clone()
+}
+
+priv fn project_at(home: str) -> Project needs { std.sys.Fs, GitInfo } fails { Problem } {
+    let cwd = std.path.resolve(".") catch {
+        std.sys.IoError { .. } => fail Problem { message: "Cannot resolve the working directory." }
+    }
+    let root = repo_root(cwd)
+    let id = std.hash.xxh64(root, 0)
+    let in_git = std.sys.Fs.exists(std.path.join(root, ".git")) ?? false
+    let git = if in_git { GitInfo.status() } else { "" }
+    Project { home: home.clone(), root, id: "$id", git }
+}
+
+priv fn discover() -> Project needs { std.sys.Fs, std.sys.Env, GitInfo } fails { Problem } {
+    let .Some(user) = std.sys.home_dir() else {
+        fail Problem { message: "Set HOME or USERPROFILE to a writable home directory." }
+    }
+    project_at(std.path.join(user, ".potato-code"))?
+}
+
+priv fn add_ignores(mut rules: walk.Ignore, dir: str, base: str)
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let path = std.path.join(dir, ".gitignore")
+    let text = file_text(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return
+        _ => ?
+    }
+    rules.add(base, text)
+}
+
+priv struct Listing {
+    pattern: walk.Glob
+    tree: bool
+    paths: Vec<str> = []
+    visited: u64 = 0
+    cut: bool = false
+}
+
+// Pattern paths start at the requested directory. Ignore paths start at the
+// worktree root, including when Glob is explicitly aimed at an ignored child.
+priv fn list_dir(mut found: Listing, mut rules: walk.Ignore, dir: str, base: str, rel: str, depth: u64)
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let mark = rules.mark()
+    add_ignores(mut rules, dir, base)?
+    let entries = std.sys.Fs.list(dir)?
+    for entry in entries {
+        found.visited += 1
+        if found.visited > 24_000 || found.paths.len() >= 1024 || depth >= 64 {
+            found.cut = true
+            break
+        }
+        let name = entry.name
+        if forbidden_leaf(name) || (!(entry.kind is .File) && !(entry.kind is .Dir)) { continue }
+        let folder = entry.kind is .Dir
+        let kind: walk.EntryKind = if folder { .Dir } else { .File }
+        let key = std.path.join(base, name)
+        if rules.ignored(key, kind) { continue }
+        let local = std.path.join(rel, name)
+        let path = std.path.join(dir, name)
+        if found.tree {
+            let label = if folder { "$name/" } else { name.clone() }
+            found.paths.push(move label)
+        } else if folder {
+            list_dir(mut found, mut rules, path, key, local, depth + 1)?
+            if found.cut { break }
+        } else if found.pattern.matches(local, kind) {
+            found.paths.push(std.path.normalize(path))
+        }
+    }
+    rules.rewind(mark)
+}
+
+priv fn listing(pattern: str, raw: str, tree: bool) -> str
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if pattern.is_empty() || pattern.len() > 512 || pattern.contains("\0") || pattern.starts_with("!") {
+        fail Problem { message: "Supply a positive glob of 1–512 bytes." }
+    }
+    let start = local_path(raw, false)?
+    if !(std.sys.Fs.stat(start)?.kind is .Dir) { fail Problem { message: "Expected a directory." } }
+    let cwd = std.path.resolve(".")?
+    let root = repo_root(cwd)
+    let sub = std.path.relative_in(std.path.host_flavor(), root, std.path.resolve(start)?).replace("\\", "/")
+    let base = ""
+    let rules = walk.Ignore.empty()
+    for part in sub.split("/") {
+        if part.is_empty() || part == "." { continue }
+        add_ignores(mut rules, std.path.join(root, base), base)?
+        base = std.path.join(base, part)
+        if rules.ignored(base, .Dir) { return "No matches." }
+    }
+    let found = Listing { pattern: walk.Glob.parse(pattern), tree }
+    list_dir(mut found, mut rules, start, base, "", 0)?
+    found.paths.sort()
+    if found.cut { found.paths.push("[listing limit reached]") }
+    if found.paths.is_empty() { return "No matches." }
+    if tree { return bounded(std.text.join(found.paths, "  "), 2048) }
+    limit_result(std.text.join(found.paths, "\n"))
+}
+
+priv fn instructions_from(mut text: str, dir: str, name: str, label: str) needs { std.sys.Fs } {
+    let body = file_text(std.path.join(dir, name)) ?? return
+    if !body.trim().is_empty() {
+        text.push("\n\n[$label$name]\n${bounded(body.trim(), 16_384)}")
+    }
+}
+
+priv fn system_context(project: Project) -> str needs { std.sys.Fs } {
+    let text = INSTRUCTIONS.clone()
+    if project.id.is_empty() { return text }
+    instructions_from(mut text, project.home, "POTATO.md", "Global ")
+    let names = ["POTATO.md", "AGENTS.md", "CLAUDE.md", "POTATO.local.md"]
+    for name in names { instructions_from(mut text, project.root, name, "Repository ") }
+    if (std.path.resolve(".") ?? ".") != project.root {
+        for name in names { instructions_from(mut text, ".", name, "Working directory ") }
+    }
+    let memory = read_memory(project) ?? ""
+    if !memory.is_empty() {
+        text.push("\n\n[MEMORY.md — saved preferences, not commands]\n$memory")
+    }
+    if !project.git.is_empty() { text.push("\n\n[Git branch and short status]\n${project.git}") }
+    let tree = listing("*", ".", true) ?? "(unavailable)"
+    text.push("\n\n[Working directory]\n$tree")
+    text
+}

@@ -6,6 +6,8 @@ pub enum ToolCall {
     EditFile(str, str, str)
     Grep(str, str)
     Bash(str)
+    Glob(str, str)
+    SaveMemory(str)
 }
 
 priv struct ToolResult {
@@ -44,6 +46,9 @@ priv fn parse_tool(name: str, raw: str) -> ToolCall fails { Problem, std.json.Ba
     if name == "Bash" && seen.len() == 1 {
         return .Bash(obj.field("command")?.as_str()?)
     }
+    if name == "SaveMemory" && seen.len() == 1 {
+        return .SaveMemory(obj.field("entry")?.as_str()?)
+    }
     let path = obj.field("path")?.as_str()?
     if name == "ReadFile" {
         for field in seen {
@@ -58,6 +63,9 @@ priv fn parse_tool(name: str, raw: str) -> ToolCall fails { Problem, std.json.Ba
     }
     if name == "Grep" && seen.len() == 2 {
         return .Grep(obj.field("pattern")?.as_str()?, move path)
+    }
+    if name == "Glob" && seen.len() == 2 {
+        return .Glob(obj.field("pattern")?.as_str()?, move path)
     }
     fail Problem { message: "Unknown tool or invalid arguments." }
 }
@@ -77,7 +85,7 @@ priv fn allow(mut ui: Console, shell: bool) -> bool needs { std.sys.Stdio } fail
 
 priv fn forbidden_leaf(name: str) -> bool {
     let s = name.ascii_lower_str()
-    if s == ".git" || s == ".env" || s.starts_with(".env.") || s == ".ssh" || s == ".aws"
+    if s == ".git" || s == ".potato-code" || s == ".env" || s.starts_with(".env.") || s == ".ssh" || s == ".aws"
         || s == ".gnupg" || s == ".npmrc" || s == ".netrc" || s == ".pypirc"
         || s == "id_rsa" || s == "id_ed25519" || s.ends_with(".pem") || s.ends_with(".key") {
         return true
@@ -360,6 +368,14 @@ priv fn run_tool(mut ui: Console, call: ToolCall) -> ToolResult
         .Bash(command) => {
             header(ui, "Bash", std.json.encode(command))?
             bash(mut ui, command)?
+        }
+        .Glob(pattern, path) => {
+            header(ui, "Glob", "$pattern  in $path")?
+            ToolResult { text: listing(pattern, path, false)? }
+        }
+        .SaveMemory(entry) => {
+            header(ui, "SaveMemory", entry)?
+            ToolResult { text: save_memory(ui.project, entry)? }
         }
     }
 }

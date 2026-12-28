@@ -68,11 +68,12 @@ priv fn configure(opts: Options) -> Config needs { std.sys.Env } fails { Problem
 }
 
 priv fn repl(opts: Options) -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, LlmClient, Shell } fails { Problem } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, LlmClient, Shell, GitInfo } fails { Problem } {
     let cfg = configure(opts)?
     let tty = std.sys.Stdio.is_tty(0)
     let color = !opts.no_color && (opts.color || (std.sys.Stdio.is_tty(1) && std.sys.Env.var("NO_COLOR").is_none()))
-    let ui = Console { input: std.bytes.Bytes.new(), color }
+    let ui = Console { input: std.bytes.Bytes.new(), color, project: discover()? }
+    cfg.system = system_context(ui.project)
     let title = paint(color, "1;33", "Potato Code")
     let label = paint(color, "2", "${opts.provider} / ${cfg.model}  ·  /help")
     output("$title  $label\n")?
@@ -83,6 +84,18 @@ priv fn repl(opts: Options) -> u8
         let prompt = line.trim()
         if prompt.is_empty() { continue }
         if prompt == "/quit" || prompt == "/exit" { break }
+        if prompt == "/memory" || prompt == "/memory clear" {
+            if prompt == "/memory clear" {
+                write_memory(ui.project, "")?
+                cfg.system = system_context(ui.project)
+                output("Cleared repository memory.\n")?
+            } else {
+                let saved = read_memory(ui.project)?
+                if saved.is_empty() { output("No saved preferences for this repository.\n")? }
+                else { output(visible(saved, true))? }
+            }
+            continue
+        }
         if prompt == "/clear" {
             history.clear()
             ui.allow_edit = false
@@ -91,6 +104,7 @@ priv fn repl(opts: Options) -> u8
             continue
         }
         if prompt == "/help" {
+            output("/memory shows saved preferences. /memory clear removes them for this repository.\n")?
             output("Enter a task on one line. /clear resets history and approvals. /quit exits.\nReadFile and Grep can share workspace text with the provider.\nEditFile and Bash ask first. 'always' trusts that tool for this session.\n")?
             continue
         }
@@ -105,7 +119,7 @@ priv fn repl(opts: Options) -> u8
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, Shell.Live, LlmClient.Live } {
+    provide { std.sys.Host, Shell.Live, LlmClient.Live, GitInfo.Live } {
         let opts = cli.parse<Options>(std.os.args()) catch { usage => return cli.report(move usage) }
         repl(opts) catch {
             Problem { message } => {
