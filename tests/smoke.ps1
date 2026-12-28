@@ -361,9 +361,18 @@ function Test-Context {
         $r = Read-Result $client
         Confirm-Result ($r.Code -eq 0 -and $r.Text.Contains('Prefer offline checks')) "resume $($r.ErrorText)"
         Test-Invocation ($opts + @('--session',$id)) 0 'No saved preferences' @('/memory clear','/memory','/clear','/quit')
-        $db = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path $stateDir 'sessions.db')))
-        Confirm-Result ($db.StartsWith('SQLite format 3') -and !$db.Contains('fixture-openai')) 'unexpected on-disk session data'
-        Write-Host 'PASS  Git context, Glob, SaveMemory, focused compaction, SQLite resume and session ID'
+        $sessionDir = Join-Path $stateDir 'sessions'
+        $rows = [IO.File]::ReadAllLines((Join-Path $sessionDir "$id.jsonl"), $utf8)
+        $header = ConvertFrom-Json -InputObject $rows[0]
+        $metadata = ConvertFrom-Json -InputObject $rows[1]
+        $index = [IO.File]::ReadAllText((Join-Path $sessionDir 'index.jsonl'), $utf8)
+        Confirm-Result ($header.id -ceq $id -and $header.model -ceq 'smaller' -and $header.messages -eq 3) 'bad JSONL header'
+        Confirm-Result ($rows.Count -eq 5 -and $metadata.recent[0] -ceq 'test file.txt') 'JSONL paths or message count'
+        Confirm-Result ((ConvertFrom-Json -InputObject $rows[-1]).content -ceq 'resumed OK') 'missing final checkpoint'
+        Confirm-Result ($index.Contains($id) -and !$index.Contains('resumed OK')) 'unexpected session index'
+        Confirm-Result (!(($rows -join '') + $index).Contains('fixture-openai')) 'key in saved session'
+        Confirm-Result (!(Test-Path -LiteralPath (Join-Path $stateDir 'sessions.db'))) 'created legacy database'
+        Write-Host 'PASS  Git context, Glob, SaveMemory, focused compaction, JSONL resume and session ID'
     } finally {
         if ($req) { $req.Socket.Dispose() }
         $listener.Stop()

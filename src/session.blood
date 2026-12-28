@@ -1,7 +1,7 @@
 namespace potato_code
 
-/// A session belongs to a single repository, provider and endpoint. Approvals,
-/// API keys and expanded system prompts never enter the session table.
+/// A saved conversation never contains API credentials, standing approvals or
+/// the expanded system prompt. The index holds only the first line of each file.
 priv struct Session {
     id: str = ""
     revision: i64 = 0
@@ -14,7 +14,22 @@ priv struct Resume {
     history: Vec<str>
 }
 
-priv const DB_SCHEMA: str = "CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, repo TEXT NOT NULL, provider TEXT NOT NULL, endpoint TEXT NOT NULL, model TEXT NOT NULL, updated INTEGER NOT NULL, revision INTEGER NOT NULL, history TEXT NOT NULL, recent TEXT NOT NULL)"
+@derive(std.Json)
+priv struct SessionInfo {
+    id: str
+    repo: str
+    provider: str
+    endpoint: str
+    model: str
+    updated: i64
+    revision: i64
+    messages: u64
+}
+
+@derive(std.Json)
+priv struct SessionPaths {
+    recent: Vec<str>
+}
 
 priv fn new_session() -> Session needs { std.sys.Random } fails { Problem } {
     let bytes = std.sys.Random.bytes(12) catch {
@@ -31,118 +46,214 @@ priv fn provider_name(provider: Provider) -> str {
     }
 }
 
-priv fn store_path(project: Project) -> str { std.path.join(project.home, "sessions.db") }
-
-priv fn session_error(err: bsqlite.Error) -> Problem {
-    Problem { message: "Session database error ($err). Check access to ~/.potato-code/sessions.db." }
-}
-
-priv fn db_text(rows: bsqlite.RowSet, row: u64, col: u64) -> str fails { Problem } {
-    if rows.cell(row, col) is .Some(value) {
-        if value.as_str() is .Some(text) { return text }
+priv fn valid_id(id: str) -> bool {
+    if id.len() != 24 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return false }
     }
-    fail Problem { message: "Invalid session database field." }
+    true
 }
 
-priv fn session_params(project: Project, cfg: Config) -> Vec<bsqlite.OwnedVal> {
-    [bsqlite.OwnedVal.text(project.id), bsqlite.OwnedVal.text(provider_name(cfg.provider)),
-        bsqlite.OwnedVal.text(cfg.endpoint)]
+priv fn sessions_dir(project: Project) -> str needs { std.sys.Fs } fails { Problem } {
+    private_dir(project.home)?
+    let dir = std.path.join(project.home, "sessions")
+    private_dir(dir)?
+    dir
 }
 
-// Only hold the writer lease during a checkpoint. A revision comparison keeps
-// two shells resuming the same chat from silently overwriting each other.
+priv fn matches_session(row: SessionInfo, project: Project, cfg: Config) -> bool {
+    row.repo == project.id && row.provider == provider_name(cfg.provider) && row.endpoint == cfg.endpoint
+}
+
+priv fn missing_session() -> Problem {
+    Problem { message: "No matching session for this repository and provider endpoint." }
+}
+
+priv fn session_reader(path: str) -> std.io.FdLineReader
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    let stat = std.sys.Fs.stat_fd(fd)?
+    if !(stat.kind is .File) || stat.nlink > 1 {
+        fail Problem { message: "Sessions must be regular files without links." }
+    }
+    std.io.FdLineReader.new(move fd, path, std.io.Options { max_line_bytes: 32_000_000 })
+}
+
+priv fn next_record(mut reader: std.io.FdLineReader) -> Option<str>
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    reader.next_line() catch {
+        std.Malformed { .. } | std.io.TooLong { .. } => fail Problem { message: "Invalid session record." }
+        _ => ?
+    }
+}
+
+priv fn parse_info(raw: str) -> SessionInfo fails { Problem } {
+    let row = std.json.decode<SessionInfo>(raw) catch {
+        std.json.Bad { .. } => fail Problem { message: "Malformed session metadata." }
+    }
+    if !valid_id(row.id) || row.revision < 1 || row.messages == 0 || row.model.is_empty()
+        || row.model.len() > 512 || visible(row.model, false) != row.model {
+        fail Problem { message: "Invalid session metadata." }
+    }
+    row
+}
+
+priv fn read_info(mut reader: std.io.FdLineReader, id: str) -> SessionInfo
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let row = parse_info(next_record(mut reader)? ?? "")?
+    if row.id != id { fail Problem { message: "Session ID and filename disagree." } }
+    row
+}
+
+priv fn read_header(dir: str, id: str) -> SessionInfo needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let reader = session_reader(std.path.join(dir, "$id.jsonl"))?
+    defer std.io.FdLineReader.close_quiet(move reader)
+    read_info(mut reader, id)?
+}
+
+priv fn cached_index(path: str) -> Vec<SessionInfo> needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let reader = session_reader(path)?
+    defer std.io.FdLineReader.close_quiet(move reader)
+    let rows: Vec<SessionInfo> = []
+    while next_record(mut reader)? is .Some(line) {
+        rows.push(parse_info(line)?)
+    }
+    rows
+}
+
+priv fn write_index(path: str, rows: Vec<SessionInfo>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text = ""
+    for row in rows { text.push("${std.json.encode(row)}\n") }
+    std.sys.write_text(path, text)?
+}
+
+// The index is disposable. A missing or malformed index takes one header read
+// per conversation to recover. An unrelated damaged file cannot block recovery.
+priv fn catalog(dir: str, path: str) -> Vec<SessionInfo> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cached = cached_index(path) ?? []
+    if !cached.is_empty() { return cached }
+    let rows: Vec<SessionInfo> = []
+    for entry in std.sys.Fs.list(dir)? {
+        if !(entry.kind is .File) { continue }
+        let id = entry.name.strip_suffix(".jsonl") ?? continue
+        if !valid_id(id) { continue }
+        let row = read_header(dir, id) ?? continue
+        rows.push(move row)
+    }
+    rows.sort_by { a, b => b.updated.cmp(a.updated) }
+    if !rows.is_empty() { write_index(path, rows)? }
+    rows
+}
+
 priv fn checkpoint(project: Project, mut session: Session, cfg: Config, history: Vec<str>)
     needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
     if session.id.is_empty() || history.is_empty() { return }
-    private_dir(project.home)?
-    let params = session_params(project, cfg)
-    params.push(bsqlite.OwnedVal.text(session.id))
-    params.push(bsqlite.OwnedVal.text(cfg.model))
-    params.push(.Int(std.sys.Clock.wall().ns))
-    params.push(bsqlite.OwnedVal.text(std.json.encode(history)))
-    params.push(bsqlite.OwnedVal.text(std.json.encode(session.recent)))
-    let insert = "INSERT INTO sessions (repo,provider,endpoint,id,model,updated,history,recent,revision) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,1)"
-    let update = "UPDATE sessions SET model=?5, updated=?6, history=?7, recent=?8, revision=revision+1 WHERE repo=?1 AND provider=?2 AND endpoint=?3 AND id=?4 AND revision=?9"
-    let sql = if session.revision == 0 { insert } else {
-        params.push(.Int(session.revision))
-        update
+    if !valid_id(session.id) { fail missing_session() }
+    let dir = sessions_dir(project)?
+    let index = std.path.join(dir, "index.jsonl")
+    let file = std.path.join(dir, "${session.id}.jsonl")
+    let row = SessionInfo { id: session.id.clone(), repo: project.id.clone(), provider: provider_name(cfg.provider),
+        endpoint: cfg.endpoint.clone(), model: cfg.model.clone(), updated: std.sys.Clock.wall().ns,
+        revision: session.revision + 1, messages: history.len() }
+    let paths = SessionPaths { recent: session.recent.clone() }
+    let body = "${std.json.encode(row)}\n${std.json.encode(paths)}\n"
+    for message in history {
+        // Pretty-printed tool arguments can contain literal whitespace between
+        // JSON tokens. Escaped line breaks inside strings remain untouched.
+        if message.contains("\n") || message.contains("\r") {
+            body.push(message.replace("\n", " ").replace("\r", " "))
+        } else { body.push(message) }
+        body.push("\n")
     }
-    let count = try {
-        let db = bsqlite.Database.open_rw(store_path(project))?
-        defer bsqlite.Database.close(move db)
-        let _ = db.exec(DB_SCHEMA)?
-        db.exec_params(sql, params.view_of())?
-    } catch {
-        err => fail session_error(err)
-    }
-    if count != 1 {
-        fail Problem { message: "Session changed in another process. Resume it again or use /clear." }
-    }
-    session.revision += 1
-}
-
-priv fn fetch_sessions(project: Project, cfg: Config, id: str, listing_only: bool) -> bsqlite.RowSet
-    needs { std.sys.Fs } fails { Problem } {
-    private_dir(project.home)?
-    let params = session_params(project, cfg)
-    let columns = if listing_only { "id,model,revision" } else { "id,model,revision,history,recent" }
-    let sql = "SELECT $columns FROM sessions WHERE repo=?1 AND provider=?2 AND endpoint=?3"
-    if !id.is_empty() {
-        params.push(bsqlite.OwnedVal.text(id))
-        sql.push(" AND id=?4")
-    }
-    sql.push(" ORDER BY updated DESC, rowid DESC")
-    if listing_only { sql.push(" LIMIT 30") } else { sql.push(" LIMIT 1") }
     try {
-        let db = bsqlite.Database.open_rw(store_path(project))?
-        defer bsqlite.Database.close(move db)
-        let _ = db.exec(DB_SCHEMA)?
-        db.query_params(sql, params.view_of())?
+        let guard = std.sys.Fs.lock_path(index)?
+        defer guard.release()
+        if std.sys.Fs.exists(file)? {
+            let old = read_header(dir, session.id)?
+            if !matches_session(old, project, cfg) || old.revision != session.revision {
+                fail Problem { message: "Session changed in another process. Resume it again or use /clear." }
+            }
+        } else if session.revision != 0 { fail missing_session() }
+        let rows = catalog(dir, index)?
+        let ordered: Vec<SessionInfo> = [move row]
+        for previous in rows {
+            if previous.id != session.id { ordered.push(previous.clone()) }
+        }
+        // Invalidate before publishing so a crash between the two atomic
+        // replacements will force a rebuild from the authoritative files.
+        if std.sys.Fs.exists(index)? { std.sys.Fs.remove(index)? }
+        std.sys.write_text(file, body)?
+        session.revision += 1
+        write_index(index, ordered)?
     } catch {
-        err => fail session_error(err)
+        std.sys.IoError { kind, .. } => fail Problem { message: "Session write failed ($kind). Check ~/.potato-code/sessions." }
+        _ => ?
     }
 }
 
 priv fn list_sessions(project: Project, cfg: Config, current: str) -> str
     needs { std.sys.Fs } fails { Problem } {
-    let rows = fetch_sessions(project, cfg, "", true)?
-    if rows.is_empty() { return "No sessions for this repository and provider endpoint.\n" }
+    let dir = sessions_dir(project)?
+    let index = std.path.join(dir, "index.jsonl")
+    let rows = try {
+        let guard = std.sys.Fs.lock_path(index)?
+        defer guard.release()
+        catalog(dir, index)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail Problem { message: "Cannot list sessions ($kind)." }
+    }
     let out = "Recent sessions (newest first)\n"
-    for i in 0..rows.len() {
-        let id = db_text(rows, i, 0)?
-        let model = db_text(rows, i, 1)?
-        let mark = if id == current { "*" } else { " " }
-        out.push("$mark ${visible(id, false)}  ${visible(model, false)}\n")
+    let count: u64 = 0
+    for row in rows {
+        if !matches_session(row, project, cfg) { continue }
+        let mark = if row.id == current { "*" } else { " " }
+        out.push("$mark ${row.id}  ${row.model}\n")
+        count += 1
+        if count == 30 { break }
     }
+    if count == 0 { return "No sessions for this repository and provider endpoint.\n" }
     out
-}
-
-priv fn decode_strings(raw: str) -> Vec<str> fails { Problem } {
-    std.json.decode<Vec<str>>(raw) catch {
-        std.json.Bad { .. } => fail Problem { message: "Malformed session data." }
-    }
 }
 
 priv fn resume_session(project: Project, cfg: Config, wanted: str) -> Resume
     needs { std.sys.Fs } fails { Problem } {
-    let rows = fetch_sessions(project, cfg, wanted, false)?
-    if rows.is_empty() { fail Problem { message: "No matching session for this repository and provider endpoint." } }
-    let id = db_text(rows, 0, 0)?
-    let model = db_text(rows, 0, 1)?
-    let .Some(value) = rows.cell(0, 2) else { fail Problem { message: "Missing session revision." } }
-    let revision = value.as_i64() ?? 0
-    let history = decode_strings(db_text(rows, 0, 3)?)?
-    let recent = decode_strings(db_text(rows, 0, 4)?)?
-    if revision < 1 || recent.len() > 5 || model.is_empty() || visible(model, false) != model {
-        fail Problem { message: "Invalid session metadata." }
-    }
-    for msg in history {
-        let _ = one_object(msg) catch {
-            std.json.Bad { .. } => fail Problem { message: "Invalid message in session." }
-            _ => ?
+    let dir = sessions_dir(project)?
+    let index = std.path.join(dir, "index.jsonl")
+    try {
+        let guard = std.sys.Fs.lock_path(index)?
+        defer guard.release()
+        let id = wanted.clone()
+        if id.is_empty() {
+            for row in catalog(dir, index)? {
+                if matches_session(row, project, cfg) {
+                    id = row.id.clone()
+                    break
+                }
+            }
         }
+        if !valid_id(id) { fail missing_session() }
+        let reader = session_reader(std.path.join(dir, "$id.jsonl"))?
+        defer std.io.FdLineReader.close_quiet(move reader)
+        let row = read_info(mut reader, id)?
+        if !matches_session(row, project, cfg) { fail missing_session() }
+        let paths = std.json.decode<SessionPaths>(next_record(mut reader)? ?? "")?
+        if paths.recent.len() > 5 { fail Problem { message: "Invalid recent paths." } }
+        let history: Vec<str> = []
+        while next_record(mut reader)? is .Some(message) {
+            let _ = one_object(message)?
+            history.push(move message)
+        }
+        if history.len() != row.messages { fail Problem { message: "Incomplete session transcript." } }
+        let session = Session { id, revision: row.revision, recent: move paths.recent }
+        Resume { session, model: move row.model, history }
+    } catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail missing_session()
+        std.sys.IoError { kind, .. } => fail Problem { message: "Cannot read session ($kind)." }
+        std.json.Bad { .. } => fail Problem { message: "Malformed session data." }
+        _ => ?
     }
-    Resume { session: Session { id, revision, recent }, model, history }
 }
 
 priv fn track_edit(mut session: Session, path: str) {

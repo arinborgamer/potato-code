@@ -46,7 +46,7 @@ test "Manual focus reloads changed instruction files memory and five persisted r
     provide { OfflineTools, LlmClient.Compress } {
         let ui = console()
         ui.project = Project { home: "/home/.potato-code", id: "garden" }
-        ui.session = Session { id: "test" }
+        ui.session = Session { id: "00000000000000000000000f" }
         let cfg = demo_config(.OpenAI)
         std.sys.write_text("AGENTS.md", "obsolete rules")?
         cfg.system = system_context(ui.project)
@@ -62,7 +62,7 @@ test "Manual focus reloads changed instruction files memory and five persisted r
         assert cfg.system.contains("current rules") && !cfg.system.contains("obsolete rules")
         assert cfg.system.contains("local additions") && cfg.system.contains("short answers")
         assert cfg.system.contains("new.blood\nd\nc\nb\na") && !cfg.system.contains("gone")
-        assert resume_session(ui.project, cfg, "test")?.history == history
+        assert resume_session(ui.project, cfg, ui.session.id)?.history == history
     }
 }
 
