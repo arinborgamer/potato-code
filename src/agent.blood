@@ -46,8 +46,12 @@ priv fn respond(mut ui: Console, cfg: Config, mut history: Vec<str>, calls: Vec<
     for call in calls {
         let result = execute(mut ui, call.name, call.args)
         let cap = if ui.stalls >= 2 { cfg.window / 4 } else { cfg.window * 2 }
-        if result.text.len() > cap {
-            result.text = fit_result(result.text, cap)
+        let message = tool_message(provider, call.id, result)
+        if message.len() > cap {
+            let overhead = tool_message(provider, call.id, ToolResult { text: "", failed: result.failed }).len()
+            let room = if cap > overhead { cap - overhead } else { 0 }
+            result.text = fit_result(result.text, room)
+            message = tool_message(provider, call.id, result)
             output("    Tool output truncated to protect the context window.\n")?
         }
         let summary = if result.failed { visible(limit_result(result.text), false) }
@@ -55,7 +59,6 @@ priv fn respond(mut ui: Console, cfg: Config, mut history: Vec<str>, calls: Vec<
             else { "${result.text.len()} bytes returned" }
         let style = if result.failed { "31" } else { "2" }
         output(paint(ui.color, style, "    $summary\n"))?
-        let message = tool_message(provider, call.id, result)
         if provider is .Anthropic { results.push(move message) }
         else { history.push(move message) }
     }

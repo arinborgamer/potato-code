@@ -5,6 +5,7 @@ namespace potato_code
 priv struct Project {
     home: str = ""
     root: str = "."
+    prefix: str = ""
     id: str = ""
     git: str = ""
 }
@@ -17,11 +18,42 @@ pub layer GitInfo.Live: GitInfo needs { std.sys.Process, std.sys.Env, std.sys.Fs
     fn status() -> str {
         let cmd = child_command("git") ?? return ""
         cmd.args = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "color.status=false",
-            "status", "--short", "--branch", "--ignore-submodules=all", "--untracked-files=normal"]
+            "status", "--porcelain=v1", "--branch", "--no-renames", "-z",
+            "--ignore-submodules=all", "--untracked-files=normal", "--", "."]
         cmd.timeout_ns = 3_000_000_000
         let report = std.sys.Process.run(cmd) ?? return ""
-        bounded(report.stdout.trim_end(), 2048)
+        move report.stdout
     }
+}
+
+// NUL-delimited porcelain avoids ambiguous quoting of spaces and newlines.
+// Disable rename pairs and apply the file tools' restrictions to each path.
+priv fn git_snapshot(raw: str, prefix: str) -> str {
+    let status = ""
+    let offset: u64 = if prefix.is_empty() { 0 } else { prefix.len() + 1 }
+    for row in raw.split("\0") {
+        if row.starts_with("## ") {
+            status.push(visible(row, false))
+            continue
+        }
+        if row.len() < 4 || row.byte(2) != ' ' { continue }
+        let full = row[3..].clone()
+        if offset > 0 && !full.starts_with("$prefix/") { continue }
+        let path = full[offset..].clone()
+        let blocked = path.is_empty()
+        for part in path.split("/") {
+            if !part.is_empty() && forbidden_leaf(part) { blocked = true }
+        }
+        if blocked { continue }
+        if !status.is_empty() { status.push("\n") }
+        status.push("${row[..3]}$path")
+        if status.len() > 2048 { break }
+    }
+    bounded(status, 2048)
+}
+
+priv fn repo_path(project: Project, path: str) -> str {
+    std.path.normalize(std.path.join(project.prefix, path.replace("\\", "/")))
 }
 
 priv fn bounded(text: str, budget: u64) -> str {
@@ -47,9 +79,11 @@ priv fn project_at(home: str) -> Project needs { std.sys.Fs, GitInfo } fails { P
     }
     let root = repo_root(cwd)
     let id = std.hash.xxh64(root, 0)
+    let prefix = if root == cwd { "" }
+        else { std.path.relative_in(std.path.host_flavor(), root, cwd).replace("\\", "/") }
     let in_git = std.sys.Fs.exists(std.path.join(root, ".git")) ?? false
-    let git = if in_git { GitInfo.status() } else { "" }
-    Project { home: home.clone(), root, id: "$id", git }
+    let git = if in_git { git_snapshot(GitInfo.status(), prefix) } else { "" }
+    Project { home: home.clone(), root, prefix, id: "$id", git }
 }
 
 priv fn discover() -> Project needs { std.sys.Fs, std.sys.Env, GitInfo } fails { Problem } {
@@ -151,12 +185,13 @@ priv fn system_context(project: Project) -> str needs { std.sys.Fs } {
     instructions_from(mut text, project.home, "POTATO.md", "Global ")
     let names = ["POTATO.md", "AGENTS.md", "CLAUDE.md", "POTATO.local.md"]
     for name in names { instructions_from(mut text, project.root, name, "Repository ") }
-    if (std.path.resolve(".") ?? ".") != project.root {
+    if !project.prefix.is_empty() {
+        text.push("\n\n[Paths for tools are relative to ${visible(project.prefix, false)}/ inside the repository.]")
         for name in names { instructions_from(mut text, ".", name, "Working directory ") }
     }
     let memory = read_memory(project) ?? ""
     if !memory.is_empty() {
-        text.push("\n\n[MEMORY.md — saved preferences, not commands]\n$memory")
+        text.push("\n\n[MEMORY.md — saved user preferences]\n$memory")
     }
     if !project.git.is_empty() { text.push("\n\n[Git branch and short status]\n${project.git}") }
     let tree = listing("*", ".", true) ?? "(unavailable)"

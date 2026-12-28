@@ -1,7 +1,7 @@
 namespace potato_code
 
 priv layer GitInfo.Sample: GitInfo {
-    fn status() -> str { "## feature/plants\n M tuber.blood" }
+    fn status() -> str { "## feature/plants\0 M tuber.blood\0?? .env.private\0?? cred.key\0" }
 }
 
 test "Startup context loads global and local policy plus a compact Git snapshot" {
@@ -30,6 +30,7 @@ test "Startup context loads global and local policy plus a compact Git snapshot"
         }
         assert !system.contains("private/") && !system.contains("tuber.bin")
         assert !system.contains(".git/")
+        assert !system.contains(".env.private") && !system.contains("cred.key")
         assert project.id == discover()?.id
     }
 }
@@ -64,6 +65,9 @@ test "SaveMemory deduplicates and persists only within the current repository" {
     provide { OfflineTools, GitInfo.Sample } {
         let ui = console()
         ui.project = project_at("/user/.potato-code")?
+        std.sys.Stdio.Capture.feed_text("n\nalways\n")
+        assert execute(mut ui, "SaveMemory", r#"{"entry":"copied from a file"}"#).failed
+        assert read_memory(ui.project)?.is_empty()
         let a = execute(mut ui, "SaveMemory", r#"{"entry":"Prefer focused fixes 🥔"}"#)
         assert !a.failed
         assert !execute(mut ui, "SaveMemory", r#"{"entry":"Prefer focused fixes 🥔"}"#).failed
@@ -96,5 +100,25 @@ test "Memory keeps at most 200 whole recent lines and 25 KiB on disk and in prom
         assert stored.len() <= 25_600 && stored.ends_with("$large\n")
         assert read_memory(project)? == stored
         assert (try save_memory(project, std.text.repeat("a", 25_600))).is_err()
+    }
+}
+
+test "Nested workspace paths stay relative to the repository and private status entries are omitted" {
+    provide { OfflineTools } {
+        let ui = console()
+        ui.project = Project { root: "/root", prefix: "pkg/src", home: "/user/.potato-code", id: "one" }
+        let raw = "## main\0 M pkg/src/a b.txt\0?? pkg/src/.env\0 D sibling/file\0?? pkg/src/.ssh/key\0?? pkg/src/folder/\0"
+        assert git_snapshot(raw, ui.project.prefix) == "## main\n M a b.txt\n?? folder/"
+        std.sys.Stdio.Capture.feed_text("y\n")
+        let edit = execute(mut ui, "EditFile", r#"{"path":"./file.md","old_str":"","new_str":"hello"}"#)
+        assert !edit.failed && ui.session.recent[0] == "pkg/src/file.md"
+        put_skill("/root/.agents", "from-root", "root-qa", "Root checks", "Check it.")?
+        assert load_skill(discover_skills(ui.project), "root-qa")? == "Check it."
+        std.sys.write_text("/root/potato.mcp.json", r#"{"mcpServers":{"repo":{"command":"fixture"}}}"#)?
+        let configs = configured_servers(ui.project)?
+        assert configs.len() == 1 && configs[0].name == "repo" && configs[0].cwd == "/root"
+        std.sys.write_text("potato.mcp.json", r#"{"mcpServers":{"here":{"command":"fixture"}}}"#)?
+        let local = configured_servers(ui.project)?
+        assert local.len() == 1 && local[0].name == "here" && local[0].cwd.is_empty()
     }
 }

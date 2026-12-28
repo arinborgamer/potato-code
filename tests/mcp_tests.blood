@@ -131,3 +131,31 @@ test "MCP is opt-in even for discovery and failure never enables a schema" {
         assert echo.field("input_schema")?.field("type")?.as_str()? == "object"
     }
 }
+
+test "A coalesced notification cannot undo an already completed MCP call" {
+    let answer = r#"{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"saved once"}]}}"#
+    let log = r#"{"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":"done"}}"#
+    for together in [true, false] {
+        let flow = McpFlow { action: .Invoke("write", "{}") }
+        let _ = mcp_bytes(mut flow, "$WELCOME\n")?
+        if together {
+            let _ = mcp_bytes(mut flow, "$answer\n$log\n")?
+        } else {
+            let _ = mcp_bytes(mut flow, "$answer\n")?
+            let _ = mcp_bytes(mut flow, "$log\n")?
+        }
+        assert flow.done && flow.answer.result.text == "saved once"
+    }
+}
+
+test "Invalid late MCP schemas do not partially register the server" {
+    let ui = console()
+    let cfg = demo_config(.OpenAI)
+    let server = McpServer { name: "test", command: "fixture" }
+    let one = McpTool { name: "one", description: "ok", shape: r#"{"type":"object"}"# }
+    let bad = McpTool { name: "two", description: "bad", shape: std.text.repeat("x", 65_536) }
+    assert (try register_tools(mut ui, mut cfg, server, [one.clone(), move bad])).is_err()
+    assert ui.mcp.is_empty() && cfg.mcp_schemas.is_empty()
+    register_tools(mut ui, mut cfg, server, [one])?
+    assert ui.mcp.len() == 1 && cfg.mcp_schemas.contains("mcp__test__one")
+}

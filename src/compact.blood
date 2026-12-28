@@ -45,10 +45,21 @@ priv fn change_threshold(mut cfg: Config, value: str) -> str fails { Problem } {
 }
 
 priv fn fit_result(text: str, cap: u64) -> str {
-    if text.len() <= cap { return text.clone() }
+    if text.len() <= cap && quote(text).len() - 2 <= cap { return text.clone() }
     let note = "\n[Tool output truncated to protect the context window.]"
-    let keep = if cap > note.len() { cap - note.len() } else { 0 }
-    let end = text.floor_char_boundary(keep)
+    let margin = quote(note).len() - 2
+    if cap <= margin { return note }
+    // Escape sequences can cost several bytes per character. Bound the same
+    // serialized representation used by estimate(), keeping UTF-8 intact.
+    let lo: u64 = 0
+    let hi = std.num.min(text.len(), cap - margin)
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        let at = text.floor_char_boundary(mid)
+        if quote(text[..at]).len() - 2 <= cap - margin { lo = mid }
+        else { hi = mid - 1 }
+    }
+    let end = text.floor_char_boundary(lo)
     "${text[..end]}$note"
 }
 
@@ -81,16 +92,23 @@ priv fn shrink_message(provider: Provider, raw: str, cap: u64) -> str fails { Pr
 
 priv fn trim_tools(cfg: Config, mut history: Vec<str>) -> bool fails { Problem } {
     let reduced = false
-    let cap = std.num.max(128, std.num.min(cfg.window / 4, trigger(cfg) / 2))
-    for i in 0..history.len() {
-        let next = shrink_message(cfg.provider, history[i], cap) catch {
-            std.json.Bad { .. } => fail Problem { message: "Invalid tool result in session history." }
-            _ => ?
+    let target = trigger(cfg)
+    let cap = std.num.max(96, std.num.min(cfg.window / 4, target / 2))
+    // Many small results can together overflow the window. Every pass halves
+    // the per-result budget down to a fixed floor without another model call.
+    loop {
+        for i in 0..history.len() {
+            let next = shrink_message(cfg.provider, history[i], cap) catch {
+                std.json.Bad { .. } => fail Problem { message: "Invalid tool result in session history." }
+                _ => ?
+            }
+            if next.len() < history[i].len() {
+                history[i] = move next
+                reduced = true
+            }
         }
-        if next.len() < history[i].len() {
-            history[i] = move next
-            reduced = true
-        }
+        if cap <= 96 || estimate(cfg, history) < target { break }
+        cap = std.num.max(96, cap / 2)
     }
     reduced
 }
@@ -110,7 +128,7 @@ priv fn reload_context(mut ui: Console, mut cfg: Config) needs { std.sys.Fs } fa
         cfg.system.push(skill_list(ui.skills))
     }
     if !ui.session.recent.is_empty() {
-        cfg.system.push("\n\n[Recently edited paths, most recent first]")
+        cfg.system.push("\n\n[Recently edited paths, relative to the repository root, most recent first]")
         for path in ui.session.recent {
             cfg.system.push("\n${visible(path, false)}")
         }
@@ -143,6 +161,12 @@ priv fn compact_history(mut ui: Console, mut cfg: Config, mut history: Vec<str>,
     }
     let before = estimate(cfg, history)
     let shorter: Vec<str> = [summarize(cfg, history, count, focus)?]
+    if automatic && count < history.len() && history[count].starts_with("{\"role\":\"assistant\"") {
+        // When one long-running task spans several rounds, retain the exact
+        // user request in addition to the summary and most recent tool group.
+        let index = active_prompt(history)
+        shorter.push(history[index].clone())
+    }
     for i in count..history.len() { shorter.push(history[i].clone()) }
     reload_context(mut ui, mut cfg)?
     let after = estimate(cfg, shorter)
@@ -163,6 +187,14 @@ priv fn compact_history(mut ui: Console, mut cfg: Config, mut history: Vec<str>,
     output("Compacted context from ~$before to ~$after tokens.\n")?
 }
 
+priv fn active_prompt(history: Vec<str>) -> u64 {
+    let index: u64 = 0
+    for i in 0..history.len() {
+        if history[i].starts_with("{\"role\":\"user\",\"content\":\"") { index = i }
+    }
+    index
+}
+
 priv fn auto_compact(mut ui: Console, mut cfg: Config, mut history: Vec<str>)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, LlmClient } fails { Problem } {
     let at = trigger(cfg)
@@ -170,19 +202,27 @@ priv fn auto_compact(mut ui: Console, mut cfg: Config, mut history: Vec<str>)
         ui.stalls = 0
         return
     }
-    if ui.stalls >= 2 { return }
-    // Never split an assistant tool request from the matching tool results.
-    // The current task, including all of its in-flight calls, stays verbatim.
-    let cut: u64 = 0
-    for i in 0..history.len() {
-        if history[i].starts_with("{\"role\":\"user\",\"content\":\"") { cut = i }
+    let active = active_prompt(history)
+    let cut = active
+    if cut == 1 && history[0].starts_with("{\"role\":\"user\",\"content\":\"[Conversation summary]") {
+        cut = 0
     }
-    if cut == 0 {
+    // Never split a call from its results. A single prompt can contain many
+    // completed tool rounds before another user message arrives.
+    for i in active..history.len() {
+        if i > active + 1 && history[i].starts_with("{\"role\":\"assistant\"") { cut = i }
+    }
+    if cut > 0 && ui.stalls < 2 {
+        compact_history(mut ui, mut cfg, mut history, cut, "", true)?
+    }
+    let used = estimate(cfg, history)
+    if used >= cfg.window || (used >= at && (cut == 0 || ui.stalls >= 2)) {
         if trim_tools(cfg, mut history)? {
             output("Large tool outputs truncated to fit the current task.\n")?
             checkpoint(ui.project, mut ui.session, cfg, history)?
         }
-        return
     }
-    compact_history(mut ui, mut cfg, mut history, cut, "", true)?
+    if estimate(cfg, history) >= cfg.window {
+        fail Problem { message: "The active context exceeds the model window. Shorten the request or use /compact." }
+    }
 }

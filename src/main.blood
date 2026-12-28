@@ -1,7 +1,7 @@
 namespace potato_code
 
 @derive(cli.Command)
-@cli.Command(name: "potato-code", version: "0.1.0", about: "Potato Code — a streaming coding assistant for the current directory.", after_help: "Use /help, /clear or /quit at the prompt. EditFile and Bash ask for approval.\nSet ANTHROPIC_API_KEY or OPENAI_API_KEY for cloud providers. Ollama runs locally.")
+@cli.Command(name: "potato-code", version: "0.2.0", about: "Potato Code — a streaming coding assistant for the current directory.", after_help: "Use /help, /sessions, /context, /skills or /quit at the prompt.\nEditFile, Bash, SaveMemory and MCP ask for approval. Sessions are saved locally.\nSet ANTHROPIC_API_KEY or OPENAI_API_KEY for cloud providers. Ollama runs locally.")
 pub struct Options {
     @cli.Command(help: "anthropic, openai or ollama", default: "anthropic")
     provider: str
@@ -106,7 +106,7 @@ priv fn start_chat(opts: Options, mut ui: Console, mut cfg: Config) -> Vec<str>
     history
 }
 
-priv const HELP: str = "Enter a task on one line. /quit exits.\n/context shows token usage. /autocompact <tokens|off> changes the threshold.\n/compact [focus] summarizes the conversation and reloads repository context.\n/sessions lists saved IDs. /model <name> switches model. /clear starts a fresh session.\n/memory shows preferences. /memory clear removes them from local memory.\nReadFile, Grep and Glob can share workspace data with the provider.\nEditFile and Bash ask first. 'always' trusts that tool until /clear or exit.\n"
+priv const HELP: str = "Enter a task on one line. /quit exits.\n/context shows token usage. /autocompact <tokens|off> changes the threshold.\n/compact [focus] summarizes the conversation and reloads repository context.\n/sessions lists saved IDs. /model <name> switches model. /clear starts a fresh session.\n/memory shows preferences. /memory clear removes them from local memory.\nReadFile, Grep and Glob can share workspace data with the provider.\nEditFile, Bash and SaveMemory ask first. 'always' trusts that tool until /clear or exit.\n"
 
 priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Vec<str>, prompt: str)
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, LlmClient, Shell, McpClient } fails { Problem } {

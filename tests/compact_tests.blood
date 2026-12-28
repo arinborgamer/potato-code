@@ -154,3 +154,70 @@ test "CLI session commands change model and threshold and reset independent appr
         assert restored.len() == 1 && fresh.model == "choice"
     }
 }
+
+priv layer LlmClient.InTurn: LlmClient {
+    fn complete(cfg: Config, history: Vec<str>) -> Reply fails { Problem } {
+        if !cfg.summarizing || !history[0].contains("earlier-result") || history[0].contains("latest-result") {
+            fail Problem { message: "Expected a summary of completed earlier tool rounds." }
+        }
+        Reply { text: "Earlier work", stop_reason: "stop" }
+    }
+}
+
+test "One long user turn summarizes complete older rounds and preserves the latest call pair" {
+    provide { OfflineTools, LlmClient.InTurn } {
+        let ui = console()
+        let cfg = demo_config(.OpenAI)
+        cfg.window = 2048
+        let history: Vec<str> = [user_message("run both checks")]
+        for id in ["earlier", "latest"] {
+            let call = Invocation { index: 0, id: id.clone(), name: "Bash", args: r#"{"command":"check"}"# }
+            history.push(assistant_message(cfg.provider, Reply { calls: [move call] }))
+            let text = if id == "earlier" { std.text.repeat("earlier-result ", 360) } else { "latest-result" }
+            history.push(tool_message(cfg.provider, id, ToolResult { text }))
+        }
+        assert estimate(cfg, history) >= trigger(cfg)
+        auto_compact(mut ui, mut cfg, mut history)?
+        assert history.len() == 4 && history[0].contains("Earlier work")
+        assert history[1] == user_message("run both checks")
+        assert history[2].contains("\"id\":\"latest\"") && history[3].contains("latest-result")
+        assert estimate(cfg, history) < trigger(cfg)
+    }
+}
+
+test "A large group of small tool results fits the window without splitting or losing IDs" {
+    provide { OfflineTools, LlmClient.Fails } {
+        for provider in [Provider.Anthropic, Provider.OpenAI] {
+            let ui = console()
+            let cfg = demo_config(provider)
+            cfg.window = 4096
+            let calls: Vec<Invocation> = []
+            for i in 0..20 {
+                calls.push(Invocation { index: i, id: "doc$i", name: "ReadFile", args: r#"{"path":"small"}"# })
+            }
+            let history: Vec<str> = [user_message("current"), assistant_message(provider, Reply { calls: calls.clone() })]
+            std.sys.write_text("small", std.text.repeat("x", 900))?
+            respond(mut ui, cfg, mut history, calls)?
+            assert estimate(cfg, history) > cfg.window
+            auto_compact(mut ui, mut cfg, mut history)?
+            assert estimate(cfg, history) < trigger(cfg)
+            assert history[2].contains("Tool output truncated")
+            assert history[history.len() - 1].contains("doc19")
+            let _ = one_object(history[2])?
+        }
+    }
+}
+
+test "The half-window tool cap counts serialized quote and backslash escapes" {
+    provide { OfflineTools } {
+        let ui = console()
+        let cfg = demo_config(.OpenAI)
+        cfg.window = 4096
+        let history: Vec<str> = []
+        std.sys.write_text("escapes", std.text.repeat("\"\\", 3000))?
+        let call = Invocation { index: 0, id: "escaped", name: "ReadFile", args: r#"{"path":"escapes"}"# }
+        respond(mut ui, cfg, mut history, [call])?
+        assert history[0].len() <= 8192 && history[0].contains("Tool output truncated")
+        assert one_object(history[0])?.field("content")?.as_str()?.starts_with("1\t\"\\")
+    }
+}

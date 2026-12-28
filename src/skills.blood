@@ -97,7 +97,12 @@ priv fn discover_skills(project: Project) -> Vec<Skill> needs { std.sys.Fs } {
     let total: u64 = 0
     let scanned: u64 = 0
     // First name wins, so project-specific definitions override personal ones.
-    for parent in [".potato", ".agents", ".claude", project.home.clone()] {
+    let parents: Vec<str> = [".potato", ".agents", ".claude"]
+    if !project.prefix.is_empty() {
+        for dir in [".potato", ".agents", ".claude"] { parents.push(std.path.join(project.root, dir)) }
+    }
+    parents.push(project.home.clone())
+    for parent in parents {
         let base = std.path.join(parent, "skills")
         let meta = std.sys.Fs.lstat(parent) ?? continue
         if !(meta.kind is .Dir) { continue }

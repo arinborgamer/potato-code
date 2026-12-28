@@ -1,0 +1,138 @@
+name: Release Potato Code
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: '0.0.25'
+  BLOOD_REF: '427981f4d5a53da52eaa1f70b75170bd23c2de46'
+  BLOOD_NO_VERDICT_CACHE: '1'
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux-x86_64
+            binary: potato-code
+          - runner: macos-15
+            target: macos-arm64
+            binary: potato-code
+          - runner: windows-2025
+            target: windows-x86_64
+            binary: potato-code.exe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Blood and select Clang on Linux or macOS
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y clang-18 lld-18
+            echo "BLOOD_CC=$(command -v clang-18)" >> "$GITHUB_ENV"
+          else
+            echo "BLOOD_CC=$(xcrun --find clang)" >> "$GITHUB_ENV"
+          fi
+          curl --retry 3 -fsSL "https://raw.githubusercontent.com/anomalyco/blood/$BLOOD_REF/tools/install/install.sh" -o "$RUNNER_TEMP/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Install Blood on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'install.ps1'
+          $root = Join-Path $env:RUNNER_TEMP 'Blood'
+          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/$env:BLOOD_REF/tools/install/install.ps1" -OutFile $installer
+          & $installer -Version $env:BLOOD_VERSION -InstallRoot $root -NoPathUpdate
+          "$root\bin" >> $env:GITHUB_PATH
+          "$env:ProgramFiles\Git\bin" >> $env:GITHUB_PATH
+          "BLOOD_CC=$env:ProgramFiles\LLVM\bin\clang.exe" >> $env:GITHUB_ENV
+
+      - name: Verify the locked dependencies, run tests and build
+        shell: pwsh
+        env:
+          OUTPUT: ${{ matrix.binary }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($IsWindows) {
+            $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+            $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+            Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          }
+          & $env:BLOOD_CC --version
+          blood --version
+          blood pkg fetch
+          blood --frozen check
+          blood --frozen lint
+          blood --frozen test --dev
+          blood --frozen test --release
+          New-Item -ItemType Directory -Path staging, release | Out-Null
+          $binary = Join-Path staging $env:OUTPUT
+          blood --frozen build --release --opt z --lto full -o $binary
+          $version = & (Resolve-Path -LiteralPath $binary).Path --version
+          if ("v$version" -cne $env:GITHUB_REF_NAME) { throw 'Tag does not match the binary version' }
+          & ./tests/smoke.ps1 -Binary $binary
+
+      - name: Archive the Unix executable with its mode
+        if: runner.os != 'Windows'
+        shell: bash
+        run: tar -czf "release/potato-code-$GITHUB_REF_NAME-${{ matrix.target }}.tar.gz" -C staging potato-code
+
+      - name: Archive the Windows executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -LiteralPath staging/potato-code.exe -DestinationPath "release/potato-code-$env:GITHUB_REF_NAME-${{ matrix.target }}.zip"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: potato-code-${{ matrix.target }}
+          path: release/*
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Attach tested binaries to the tagged release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: release
+          pattern: potato-code-*
+          merge-multiple: true
+      - name: Publish archives and checksums
+        shell: bash
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          archives=("potato-code-$GITHUB_REF_NAME-linux-x86_64.tar.gz"
+                    "potato-code-$GITHUB_REF_NAME-macos-arm64.tar.gz"
+                    "potato-code-$GITHUB_REF_NAME-windows-x86_64.zip")
+          sha256sum "${archives[@]}" > SHA256SUMS.txt
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${archives[@]}" SHA256SUMS.txt
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${archives[@]}" SHA256SUMS.txt
+          fi

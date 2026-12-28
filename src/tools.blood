@@ -367,7 +367,7 @@ priv fn run_tool(mut ui: Console, call: ToolCall) -> ToolResult
         .EditFile(path, old, fresh) => {
             header(ui, "EditFile", path)?
             let text = edit_file(mut ui, path, old, fresh)?
-            track_edit(mut ui.session, std.path.normalize(path.replace("\\", "/")))
+            track_edit(mut ui.session, repo_path(ui.project, path))
             ToolResult { text }
         }
         .Grep(pattern, path) => {
@@ -384,6 +384,7 @@ priv fn run_tool(mut ui: Console, call: ToolCall) -> ToolResult
         }
         .SaveMemory(entry) => {
             header(ui, "SaveMemory", entry)?
+            if !allow(mut ui, "SaveMemory")? { return rejected("SaveMemory denied. Memory unchanged.") }
             ToolResult { text: save_memory(ui.project, entry)? }
         }
         .LoadSkill(name) => {

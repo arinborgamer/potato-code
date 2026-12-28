@@ -3,6 +3,7 @@
 param(
     [ValidateRange(3, 1000)][int]$Runs = 51,
     [string]$Binary = (Join-Path $PSScriptRoot 'potato-code.exe'),
+    [string]$QwenRoot,
     [switch]$Save
 )
 
@@ -10,12 +11,27 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'This benchmark uses Windows process memory counters.' }
 $file = Get-Item -LiteralPath $Binary
-$info = [Diagnostics.ProcessStartInfo]::new($file.FullName)
-$info.ArgumentList.Add('--version')
-$info.UseShellExecute = $false
-$info.CreateNoWindow = $true
-$info.RedirectStandardOutput = $true
-$info.RedirectStandardError = $true
+
+function New-BenchProcess([string]$Executable, [string]$Directory, [string]$Entry) {
+    $info = [Diagnostics.ProcessStartInfo]::new($Executable)
+    if ($Entry) { $info.ArgumentList.Add($Entry) }
+    $info.ArgumentList.Add('--version')
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.WorkingDirectory = $Directory
+    $info.Environment.Clear()
+    foreach ($name in @('SystemRoot','windir','Path','ComSpec','PATHEXT','NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE')) {
+        $info.Environment[$name] = [Environment]::GetEnvironmentVariable($name)
+    }
+    foreach ($name in @('TEMP','TMP','USERPROFILE','HOME','APPDATA','LOCALAPPDATA')) {
+        $info.Environment[$name] = $Directory
+    }
+    $info.Environment['NO_COLOR'] = '1'
+    $info.Environment['CI'] = 'true'
+    $info
+}
 
 # A process this short can exit before Process.PeakWorkingSet64 refreshes.
 # Hold the process handle until Windows has returned its high-water counter.
@@ -67,42 +83,78 @@ namespace PotatoBench {
 '@
 }
 
-# Each sample starts a new process. Do not purge shared Windows filesystem caches.
-$samples = for ($i = 1; $i -le $Runs; $i++) {
+function Get-BenchSample([Diagnostics.ProcessStartInfo]$Info, [int]$Index) {
     [uint64]$peak = 0
     [string]$version = ''
-    $ms = [PotatoBench.Memory]::Launch($info, [ref]$peak, [ref]$version)
+    $ms = [PotatoBench.Memory]::Launch($Info, [ref]$peak, [ref]$version)
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Unexpected version output: $version" }
-    if ($i -eq 1) { $firstVersion = $version }
-    if ($version -cne $firstVersion) { throw 'Binary version changed during measurement.' }
-    [ordered]@{ run = $i; elapsed_ms = [Math]::Round($ms, 4); peak_working_set_bytes = $peak }
+    [ordered]@{ run = $Index; version = $version; elapsed_ms = [Math]::Round($ms, 4); peak_working_set_bytes = $peak }
 }
 
-$times = @($samples | ForEach-Object { $_.elapsed_ms } | Sort-Object)
-$peaks = @($samples | ForEach-Object { $_.peak_working_set_bytes } | Sort-Object)
-$mid = [int][Math]::Floor($Runs / 2)
-$median = if ($Runs % 2) { $times[$mid] } else { ($times[$mid - 1] + $times[$mid]) / 2 }
-$cpu = (Get-ItemPropertyValue 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' -Name ProcessorNameString).Trim()
-$os = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name DisplayVersion,CurrentBuild,UBR
-$result = [ordered]@{
-    sampled_utc = [DateTime]::UtcNow.ToString('o')
-    binary = $file.Name
-    version = $firstVersion
-    sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-    size_bytes = $file.Length
-    platform = "Windows $($os.DisplayVersion), build $($os.CurrentBuild).$($os.UBR), $([Runtime.InteropServices.RuntimeInformation]::OSArchitecture)"
-    cpu = $cpu
-    command = "$($file.Name) --version"
-    methodology = 'Fresh process from Start through WaitForExit, redirected output, no cache flush. PeakWorkingSetSize from the retained process handle.'
-    runs = $Runs
-    first_ms = $samples[0].elapsed_ms
-    median_ms = [Math]::Round($median, 4)
-    p95_ms = $times[[int][Math]::Ceiling(0.95 * $Runs) - 1]
-    max_peak_working_set_bytes = $peaks[-1]
-    samples = $samples
+function Get-BenchReport($Samples, [IO.FileInfo]$Executable, [string]$Command, [long]$Bytes) {
+    $versions = @($Samples | ForEach-Object { $_.version } | Sort-Object -Unique)
+    if ($versions.Count -ne 1) { throw 'Binary version changed during measurement.' }
+    $times = @($Samples | ForEach-Object { $_.elapsed_ms } | Sort-Object)
+    $peaks = @($Samples | ForEach-Object { $_.peak_working_set_bytes } | Sort-Object)
+    $mid = [int][Math]::Floor($Runs / 2)
+    $median = if ($Runs % 2) { $times[$mid] } else { ($times[$mid - 1] + $times[$mid]) / 2 }
+    $cpu = (Get-ItemPropertyValue 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' -Name ProcessorNameString).Trim()
+    $os = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name DisplayVersion,CurrentBuild,UBR
+    foreach ($sample in $Samples) { $sample.Remove('version') }
+    [ordered]@{
+        sampled_utc = [DateTime]::UtcNow.ToString('o')
+        binary = $Executable.Name
+        version = $versions[0]
+        sha256 = (Get-FileHash -LiteralPath $Executable.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        size_bytes = $Bytes
+        platform = "Windows $($os.DisplayVersion), build $($os.CurrentBuild).$($os.UBR), $([Runtime.InteropServices.RuntimeInformation]::OSArchitecture)"
+        cpu = $cpu
+        command = $Command
+        methodology = 'Fresh process from Start through WaitForExit. Isolated empty workspace and profile, redirected output, no cache flush. PeakWorkingSetSize of the launched process from its retained handle.'
+        interleaved = [bool]$QwenRoot
+        runs = $Runs
+        first_ms = $Samples[0].elapsed_ms
+        median_ms = [Math]::Round($median, 4)
+        p95_ms = $times[[int][Math]::Ceiling(0.95 * $Runs) - 1]
+        max_peak_working_set_bytes = $peaks[-1]
+        samples = $Samples
+    }
 }
 
+$sandbox = Join-Path ([IO.Path]::GetTempPath()) ('potato-bench-' + [guid]::NewGuid().ToString('N'))
+$potato = [Collections.Generic.List[object]]::new()
+$qwen = [Collections.Generic.List[object]]::new()
+try {
+    $work = [IO.Directory]::CreateDirectory($sandbox).FullName
+    $native = New-BenchProcess $file.FullName $work
+    if ($QwenRoot) {
+        $node = Get-Item -LiteralPath (Join-Path $QwenRoot 'node/node.exe')
+        $entry = Get-Item -LiteralPath (Join-Path $QwenRoot 'lib/cli-entry.js')
+        $reference = New-BenchProcess $node.FullName $work $entry.FullName
+        $bundle = Get-ChildItem -LiteralPath $QwenRoot -Recurse -File -Force | Measure-Object Length -Sum
+    }
+    # Alternate the launch order to distribute load drift across both clients.
+    for ($i = 1; $i -le $Runs; $i++) {
+        if ($QwenRoot -and $i % 2 -eq 0) { $qwen.Add((Get-BenchSample $reference $i)) }
+        $potato.Add((Get-BenchSample $native $i))
+        if ($QwenRoot -and $i % 2 -eq 1) { $qwen.Add((Get-BenchSample $reference $i)) }
+    }
+} finally {
+    if ([IO.Directory]::Exists($sandbox)) { [IO.Directory]::Delete($sandbox, $false) }
+}
+
+$result = Get-BenchReport $potato $file "$($file.Name) --version" $file.Length
+if ($QwenRoot) {
+    $other = Get-BenchReport $qwen $node 'node/node.exe lib/cli-entry.js --version' $bundle.Sum
+    $other.runtime = (& $node.FullName --version).Trim()
+    $other.entry_sha256 = (Get-FileHash -LiteralPath $entry.FullName).Hash.ToLowerInvariant()
+    $other.files_in_bundle = $bundle.Count
+    $other.size_basis = 'Sum of the file lengths in the Qwen Code distribution, including Node.js.'
+    $result.qwen_code = $other
+    [pscustomobject]$other | Select-Object -Property * -ExcludeProperty samples
+}
 if ($Save) {
-    $result | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'bench-results.json') -Encoding utf8NoBOM
+    $json = ($result | ConvertTo-Json -Depth 6).ReplaceLineEndings("`n") + "`n"
+    [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'bench-results.json'), $json)
 }
-[pscustomobject]$result | Select-Object -Property * -ExcludeProperty samples
+[pscustomobject]$result | Select-Object -Property * -ExcludeProperty samples, qwen_code

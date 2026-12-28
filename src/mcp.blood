@@ -6,6 +6,7 @@ priv struct McpServer {
     name: str
     command: str
     args: Vec<str> = []
+    cwd: str = ""
 }
 
 priv struct McpTool {
@@ -76,13 +77,21 @@ priv fn servers(raw: str) -> Vec<McpServer> fails { Problem } {
     }
 }
 
-priv fn configured_servers() -> Vec<McpServer> needs { std.sys.Fs } fails { Problem } {
-    let raw = file_text("potato.mcp.json") catch {
+priv fn configured_servers(project: Project) -> Vec<McpServer> needs { std.sys.Fs } fails { Problem } {
+    let cwd = ""
+    let file = "potato.mcp.json"
+    if !project.prefix.is_empty() && !(std.sys.Fs.exists(file) ?? true) {
+        cwd = project.root.clone()
+        file = std.path.join(cwd, file)
+    }
+    let raw = file_text(file) catch {
         std.sys.IoError { kind: .NotFound, .. } => return []
         std.sys.IoError { .. } => fail Problem { message: "Cannot read potato.mcp.json." }
         _ => ?
     }
-    servers(raw)?
+    let configs = servers(raw)?
+    for server in mut configs { server.cwd = cwd.clone() }
+    configs
 }
 
 priv struct McpFlow {
@@ -205,6 +214,7 @@ priv fn mcp_step(mut flow: McpFlow, line: str) -> str fails { Problem, jsonrpc.E
 // Both the real pipes and offline transcripts feed these exact framing and
 // protocol transitions. Bound the session even if a peer sends only notices.
 priv fn mcp_bytes(mut flow: McpFlow, bytes: [u8]) -> str fails { Problem } {
+    if flow.done { return "" }
     flow.received += bytes.len
     if flow.received > 2_097_152 { fail Problem { message: "MCP response exceeded 2 MiB." } }
     let old_size = flow.input.len()
@@ -213,7 +223,7 @@ priv fn mcp_bytes(mut flow: McpFlow, bytes: [u8]) -> str fails { Problem } {
     let start: u64 = 0
     for i in old_size..flow.input.len() {
         if flow.input.view_of()[i] != '\n' { continue }
-        if flow.done || flow.frames >= 256 { fail Problem { message: "Unexpected or excessive MCP frames." } }
+        if flow.frames >= 256 { fail Problem { message: "Excessive MCP frames." } }
         let line = flow.input.to_str_range(start, i) catch {
             std.Malformed { .. } => fail Problem { message: "Expected UTF-8 MCP output." }
         }
@@ -223,6 +233,12 @@ priv fn mcp_bytes(mut flow: McpFlow, bytes: [u8]) -> str fails { Problem } {
             _ => ?
         }
         out.push(next)
+        // A notice in the same pipe read as the final reply cannot invalidate
+        // an operation that has already run on the server.
+        if flow.done {
+            flow.input.clear()
+            return out
+        }
         start = i + 1
     }
     flow.input.consume(start)
@@ -231,7 +247,13 @@ priv fn mcp_bytes(mut flow: McpFlow, bytes: [u8]) -> str fails { Problem } {
 
 priv fn run_stdio(server: McpServer, action: McpAction) -> McpAnswer
     needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Problem, std.sys.IoError } {
-    let cmd = child_command(server.command)?
+    let executable = server.command.clone()
+    if !server.cwd.is_empty() && !std.path.is_abs_in(std.path.host_flavor(), executable)
+        && (executable.contains("/") || executable.contains("\\")) {
+        executable = std.path.join(server.cwd, executable)
+    }
+    let cmd = child_command(executable)?
+    cmd.cwd = server.cwd.clone()
     cmd.args = server.args.clone()
     cmd.timeout_ns = 60_000_000_000
     let opts = std.sys.SpawnOptions.piped()
@@ -276,29 +298,37 @@ priv fn tool_alias(server: str, name: str) -> str {
 }
 
 priv fn server_label(server: McpServer) -> str {
-    "${quote(server.command)} ${std.json.encode(server.args)}"
+    let folder = if server.cwd.is_empty() { "" } else { " in ${quote(server.cwd)}" }
+    "${quote(server.command)} ${std.json.encode(server.args)}$folder"
 }
 
 priv fn register_tools(mut ui: Console, mut cfg: Config, server: McpServer, tools: Vec<McpTool>)
     fails { Problem } {
+    let batch: Vec<Registration> = []
+    let schemas = cfg.mcp_schemas.clone()
     for tool in tools {
         let alias = tool_alias(server.name, tool.name)
         for item in ui.mcp {
             if alias == item.alias { fail Problem { message: "Conflicting MCP tool names." } }
         }
+        for item in batch {
+            if alias == item.alias { fail Problem { message: "Conflicting MCP tool names." } }
+        }
         let description = "MCP ${server.name}/${tool.name} (approval required). ${tool.description}"
         let json = schema(cfg.provider, alias, description, tool.shape)
-        if ui.mcp.len() >= 96 || cfg.mcp_schemas.len() + json.len() > 65_536 {
+        if !schemas.is_empty() { schemas.push(",") }
+        if ui.mcp.len() + batch.len() >= 96 || schemas.len() + json.len() > 65_536 {
             fail Problem { message: "MCP tools exceed the catalog budget." }
         }
-        if !cfg.mcp_schemas.is_empty() { cfg.mcp_schemas.push(",") }
-        cfg.mcp_schemas.push(json)
-        ui.mcp.push(Registration { alias, server: server.clone(), tool: tool.clone() })
+        schemas.push(json)
+        batch.push(Registration { alias, server: server.clone(), tool: tool.clone() })
     }
+    cfg.mcp_schemas = move schemas
+    for item in move batch { ui.mcp.push(move item) }
 }
 
 priv fn setup_mcp(mut ui: Console, mut cfg: Config) needs { std.sys.Fs, std.sys.Stdio, McpClient } fails { Problem } {
-    let configs = configured_servers()?
+    let configs = configured_servers(ui.project)?
     for server in configs {
         header(ui, "MCP discovery ${server.name}", server_label(server))?
         if !allow(mut ui, "launch ${server.name} for MCP discovery")? { continue }
@@ -308,7 +338,12 @@ priv fn setup_mcp(mut ui: Console, mut cfg: Config) needs { std.sys.Fs, std.sys.
                 continue
             }
         }
-        register_tools(mut ui, mut cfg, server, answer.tools)?
+        register_tools(mut ui, mut cfg, server, answer.tools) catch {
+            Problem { message } => {
+                std.sys.Stdio.eprintln("MCP ${server.name}: ${visible(message, false)}")
+                continue
+            }
+        }
         output("  ${server.name} advertised ${answer.tools.len()} tools. Use /mcp to list them.\n")?
     }
 }

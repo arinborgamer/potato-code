@@ -23,9 +23,9 @@ function ConvertTo-WireJson($Value) {
     ConvertTo-Json -InputObject $Value -Compress -Depth 20
 }
 
-function Start-Client([string[]]$Options, [string[]]$Lines, [bool]$WithKeys = $true) {
+function Start-Client([string[]]$Options, [string[]]$Lines, [bool]$WithKeys = $true, [string]$WorkingDirectory = $dir) {
     $info = [Diagnostics.ProcessStartInfo]::new($exe)
-    $info.WorkingDirectory = $dir
+    $info.WorkingDirectory = $WorkingDirectory
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardInput = $true
@@ -305,19 +305,21 @@ function Test-Context {
     [IO.File]::WriteAllText($policy, 'before reload', $utf8)
     [IO.File]::WriteAllText((Join-Path $dir '.gitignore'), 'private*', $utf8)
     [IO.File]::WriteAllText((Join-Path $dir 'private.txt'), 'excluded', $utf8)
+    [IO.File]::WriteAllText((Join-Path $dir '.env.fixture'), 'excluded', $utf8)
     [IO.File]::WriteAllText($note, 'untouched', $utf8)
     git -C $dir init -q -b potato-fixture
     Confirm-Result ($LASTEXITCODE -eq 0) 'could not initialize fixture repository'
-    $lines = @('/autocompact off','new task','y','/model smaller','/compact focus on testing','/sessions','/context','/quit')
+    $lines = @('/autocompact off','new task','y','y','/model smaller','/compact focus on testing','/sessions','/context','/quit')
     $client = Start-Client $opts $lines
     $req = $null
     try {
         $req = Receive-Request $listener $client
         $system = $req.Body.messages[0].content
-        foreach ($marker in @('potato-fixture','fixture global','before reload','test file.txt')) {
+        foreach ($marker in @('potato-fixture','fixture global','before reload','?? test file.txt')) {
             Confirm-Result ($system.Contains($marker)) "startup missing $marker ($system)"
         }
         Confirm-Result (!$system.Contains('private.txt')) '.gitignore omitted at startup'
+        Confirm-Result (!$system.Contains('.env.fixture')) 'protected filename in Git snapshot'
         Start-Response $req
         Send-Call $req $false 0 Glob @{pattern='*.txt';path='.'}
         Send-Call $req $false 1 SaveMemory @{entry='Prefer offline checks'}
@@ -362,6 +364,48 @@ function Test-Context {
         $db = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path $stateDir 'sessions.db')))
         Confirm-Result ($db.StartsWith('SQLite format 3') -and !$db.Contains('fixture-openai')) 'unexpected on-disk session data'
         Write-Host 'PASS  Git context, Glob, SaveMemory, focused compaction, SQLite resume and session ID'
+    } finally {
+        if ($req) { $req.Socket.Dispose() }
+        $listener.Stop()
+        Stop-Client $client
+    }
+}
+
+function Test-AutoCompact {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $url = 'http://127.0.0.1:' + $listener.LocalEndpoint.Port
+    $opts = @('--provider','openai','--base-url',$url,'--context-window','4096')
+    $client = Start-Client $opts @('first task','second task','/context','/quit')
+    $req = $null
+    try {
+        $req = Receive-Request $listener $client
+        Confirm-Result ($req.Body.messages[-1].content -ceq 'first task') 'initial user turn'
+        Start-Response $req
+        # Drain the first turn as it streams. Its text is larger than the
+        # default Windows pipe capacity.
+        $null = $client.StandardOutput.ReadLineAsync().WaitAsync($timeout).GetAwaiter().GetResult()
+        $longAnswer = $client.StandardOutput.ReadLineAsync()
+        Send-Text $req $false ('earlier answer ' * 900)
+        Complete-Response $req $false $false
+        Confirm-Result ($longAnswer.WaitAsync($timeout).GetAwaiter().GetResult().Length -eq 13500) 'initial stream truncated'
+        $req = Receive-Request $listener $client
+        Confirm-Result ($null -eq $req.Body.PSObject.Properties['tools']) 'automatic summary exposed tools'
+        Confirm-Result ($req.Body.messages[-1].content.Contains('earlier answer')) 'automatic summary lost history'
+        Confirm-Result (!$req.Body.messages[-1].content.Contains('second task')) 'automatic summary included current prompt'
+        Start-Response $req
+        Send-Text $req $false 'summary from model'
+        Complete-Response $req $false $false
+        $req = Receive-Request $listener $client
+        $msgs = $req.Body.messages
+        Confirm-Result ($msgs.Count -eq 3 -and $msgs[1].content.Contains('summary from model')) 'automatic compaction not applied'
+        Confirm-Result ($msgs[2].content -ceq 'second task') 'active user prompt lost'
+        Start-Response $req
+        Send-Text $req $false 'finished second task'
+        Complete-Response $req $false $false
+        $r = Read-Result $client
+        Confirm-Result ($r.Code -eq 0 -and $r.Text.Contains('3481 tokens') -and $r.Text.Contains('finished second task')) "auto-compact $($r.ErrorText)"
+        Write-Host 'PASS  automatic 85% compaction over a streaming provider connection'
     } finally {
         if ($req) { $req.Socket.Dispose() }
         $listener.Stop()
@@ -438,13 +482,68 @@ Full on-demand procedure 🥔
     }
 }
 
+function Test-Subdirectory {
+    $folder = [IO.Directory]::CreateDirectory((Join-Path $dir 'pkg/inside')).FullName
+    # Git groups a wholly untracked directory as one row. Stage a sibling so
+    # normal status includes both the added and the untracked path.
+    [IO.File]::WriteAllText((Join-Path $folder 'tracked.md'), 'staged', $utf8)
+    git -C $folder add -- tracked.md
+    Confirm-Result ($LASTEXITCODE -eq 0) 'could not stage nested fixture'
+    [IO.File]::WriteAllText((Join-Path $folder 'visible.txt'), 'nested', $utf8)
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $url = 'http://127.0.0.1:' + $listener.LocalEndpoint.Port
+    $opts = @('--provider','ollama','--base-url',$url)
+    $client = Start-Client -Options $opts -Lines @('n','edit nested file','y','n','/quit') -WorkingDirectory $folder
+    $req = $null
+    try {
+        $req = Receive-Request $listener $client
+        $system = $req.Body.messages[0].content
+        Confirm-Result ($req.Body.messages[1].content -ceq 'edit nested file') 'root MCP configuration missing'
+        foreach ($marker in @('after reload','Check a local fixture','potato-fixture','A  tracked.md','?? visible.txt','pkg/inside')) {
+            Confirm-Result ($system.Contains($marker)) "subdirectory startup missing $marker ($system)"
+        }
+        Confirm-Result (!$system.Contains('test file.txt') -and !$system.Contains('.env.fixture')) 'sibling status exposed'
+        Start-Response $req
+        Send-Call $req $false 0 EditFile @{path='inner.txt';old_str='';new_str='created'}
+        Send-Call $req $false 1 SaveMemory @{entry='Declined fixture preference'}
+        Complete-Response $req $false $true
+        $req = Receive-Request $listener $client
+        Confirm-Result ($req.Body.messages[-1].content.Contains('SaveMemory denied')) 'memory denial ignored'
+        Confirm-Result ([IO.File]::ReadAllText((Join-Path $folder 'inner.txt')) -ceq 'created') 'edit outside expected folder'
+        Start-Response $req
+        Send-Text $req $false 'nested edit complete'
+        Complete-Response $req $false $false
+        $r = Read-Result $client
+        Confirm-Result ($r.Code -eq 0) "nested task $($r.ErrorText)"
+        Stop-Client $client
+        $client = Start-Client ($opts + '--resume') @('n','verify from repository root','/quit')
+        $req = Receive-Request $listener $client
+        $system = $req.Body.messages[0].content
+        Confirm-Result ($system.Contains('pkg/inside/inner.txt') -and !$system.Contains('Declined fixture preference')) 'repo-relative edits or memory scope'
+        Start-Response $req
+        Send-Text $req $false 'done'
+        Complete-Response $req $false $false
+        $r = Read-Result $client
+        Confirm-Result ($r.Code -eq 0) "nested resume $($r.ErrorText)"
+        Write-Host 'PASS  nested launch, root policies, scoped Git status, denied memory and repository-relative resume'
+    } finally {
+        if ($req) { $req.Socket.Dispose() }
+        $listener.Stop()
+        Stop-Client $client
+    }
+}
+
 [void][IO.Directory]::CreateDirectory($dir)
 try {
-    Test-Invocation @('--version') 0 '0.1.0'
+    Test-Invocation @('--version') 0 '0.2.0'
     Test-Invocation @('--help') 0 '--base-url'
     Test-Invocation @('--provider','invalid') 2 'Choose --provider'
     Test-Invocation @('--provider','openai') 2 'OPENAI_API_KEY'
     Test-Invocation @('--provider','anthropic') 2 'ANTHROPIC_API_KEY'
+    Test-Invocation @('--provider','ollama','--context-window','512') 2 'Choose --context-window'
+    Test-Invocation @('--provider','ollama','--resume','--session','x') 2 'either --resume'
+    Test-Invocation @('--provider','ollama','--session','missing') 2 'No matching session'
     Test-Invocation @('--provider','ollama','--no-color') 0 'Cleared conversation' @('/help','/clear','/quit')
     Test-Conversation anthropic $true
     Test-Conversation openai $true
@@ -453,7 +552,9 @@ try {
     Test-BrokenResponse '401'
     Test-BrokenResponse 'truncated stream'
     Test-Context
+    Test-AutoCompact
     Test-Extensions
+    Test-Subdirectory
 } finally {
     $target = Get-Item -LiteralPath $sandbox -Force
     if ($target.Name -cne $sandboxName -or $target.LinkType -or
