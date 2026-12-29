@@ -4,7 +4,7 @@
 
 [Windows x86-64 executable](potato-code.exe) · [Quickstart](#quickstart) · [Commands](#commands) · [Build from source](#build-from-source)
 
-## Potato Code vs. Node.js coding agents
+## Potato Code vs. Node.js coding agents (v0.3.1 benchmark)
 
 The new providers and fixes added **36 KiB** to the Windows executable. We timed both releases in the same run alongside one installed Node.js agent, [Qwen Code 0.24.4](https://github.com/QwenLM/qwen-code/releases/tag/v0.24.4).
 
@@ -19,7 +19,9 @@ The new providers and fixes added **36 KiB** to the Windows executable. We timed
 
 The timing and RAM figures cover `--version` only. Disk size counts each native executable or the entire Qwen Code bundle, including Node.js. External tools and user data are excluded. See the [measurement method](#measurements) and [raw results](bench-results.json).
 
-## What’s in v0.3.1
+## What’s in v0.3.2
+
+- **Local Ollama memory** is released on normal exit. Enter `/stop` between prompts to unload the selected model and keep your chat open. The next message reloads it.
 
 - **Windows launcher** opens Ollama in a new Windows Terminal window, even when the executable and project paths contain spaces.
 - **Provider selection** adds NVIDIA NIM, Groq, OpenRouter and custom endpoints. Use `--no-stream` for JSON-only servers and `--no-tools` for chat-only models.
@@ -146,7 +148,10 @@ Enter one prompt or command per line.
 | `/skills` · `/qa check src` | List available skills or invoke one with an optional request. |
 | `/mcp` | List approved MCP tools. |
 | `/clear` | Start a fresh conversation and revoke standing approvals. Previously saved sessions remain available. |
-| `/quit` · `/exit` | Leave the REPL. |
+| `/stop` | Ask local Ollama to unload the selected model. Keep the chat, model selection and saved history. |
+| `/quit` · `/exit` | Leave the REPL and unload local Ollama models used by this process, including earlier selections. |
+
+The unload request uses [Ollama’s keep_alive setting](https://docs.ollama.com/faq#how-do-i-keep-a-model-loaded-in-memory-or-make-it-unload-immediately) on the loopback Ollama provider. Ollama stays running and the model stays installed. Other applications sharing the same model may need to reload it. Forced process termination or closing the terminal window can bypass cleanup. Use `ollama ps` to see what is resident.
 
 ### Repository context and native memory
 
@@ -272,6 +277,8 @@ blood --frozen build --release --opt z --lto full -o potato-code
 
 Run `pwsh -NoProfile -File ./tests/smoke.ps1 -Binary ./potato-code.exe` on Windows or substitute `./potato-code` on Unix. The [test suite](tests) uses `std.sys.MemFs`, captured I/O and injected layers. CLI checks use loopback SSE and JSON fixtures, a disposable Git worktree and a local MCP subprocess. They need no provider account. Run `pwsh -NoProfile -File ./tests/launcher.ps1` on Windows to check argument boundaries in a directory with spaces.
 
+The v0.3.2 Windows build passed **95/95** tests in both development and release modes. Live Ollama checks confirmed that `/stop` freed the model, the next prompt reloaded it, and `/quit` unloaded it again.
+
 On Windows x86-64, v0.3.1 passed **93/93** tests in each build mode and **41/41** CLI checks on both the optimized executable and the extracted ZIP. Additional checks covered 38 flag combinations, paths with spaces, Unicode editing, window resizing, missing models, approvals and session upgrades from v0.2.0 and v0.3.0.
 
 Live tests used `granite4:3b` on local Ollama. Both custom formats completed a ReadFile tool call and saved the response with streaming enabled and disabled. Tests for hosted providers used local HTTP fixtures. Authenticated inference against those providers remains unverified.
@@ -280,7 +287,7 @@ The [release workflow](.github/workflows/release.yml) builds on native Linux x86
 
 ## Measurements
 
-Windows 11 26H2 x64 (build 26300.10248), Intel Core i5-9300H, Blood 0.0.25, Clang and LLD 20.1.8. The checked-in `potato-code.exe` is **1,971,712 bytes** with `--opt z --lto full`. Neither `llvm-strip` nor `strip` was installed locally. `llvm-readobj` reported zero COFF symbols and only a reproducible-build marker in the debug directory. No executable packer was used.
+Windows 11 26H2 x64 (build 26300.10248), Intel Core i5-9300H, Blood 0.0.25, Clang and LLD 20.1.8. The benchmarked v0.3.1 `potato-code.exe` is **1,971,712 bytes** with `--opt z --lto full`. Neither `llvm-strip` nor `strip` was installed locally. `llvm-readobj` reported zero COFF symbols and only a reproducible-build marker in the debug directory. No executable packer was used.
 
 [bench.ps1](bench.ps1) launched 51 fresh processes per client, rotating the launch order and leaving Windows filesystem caches intact. The first sample measures the first launch of that run. Timing spans process creation to exit. Peak RAM is the highest Windows `PeakWorkingSetSize` for the measured process. Qwen Code ran via its bundled Node executable and CLI entry, excluding the command wrapper. The results exclude interactive sessions, subprocesses and inference.
 

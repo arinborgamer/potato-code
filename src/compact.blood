@@ -165,6 +165,7 @@ priv fn compact_history(mut ui: Console, mut cfg: Config, mut history: Vec<str>,
         return
     }
     let before = estimate(cfg, history)
+    remember_local_model(mut cfg)
     let shorter: Vec<str> = [summarize(cfg, history, count, focus)?]
     if automatic && count < history.len() && history[count].starts_with("{\"role\":\"assistant\"") {
         // When one long-running task spans several rounds, retain the exact

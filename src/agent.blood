@@ -77,6 +77,7 @@ priv fn turn(mut ui: Console, mut cfg: Config, mut history: Vec<str>, prompt: st
         let revision = ui.session.revision
         let reply = try {
             auto_compact(mut ui, mut cfg, mut history)?
+            remember_local_model(mut cfg)
             let answer = LlmClient.complete(cfg, history)?
             if !cfg.tools && (!answer.calls.is_empty() || answer.stop_reason == "tool_use") {
                 fail Problem { message: "Provider requested a tool in --no-tools mode. No tool was run." }

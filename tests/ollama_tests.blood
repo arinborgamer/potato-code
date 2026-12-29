@@ -1,6 +1,7 @@
 namespace potato_code
 
 pub layer LocalModels.Fixture: LocalModels {
+    fn unload(endpoint: str, model: str) -> bool { endpoint == "http://127.0.0.1:11434/api/generate" && model != "offline" }
     fn tags() -> str {
         r#"{"models":[{"name":"remote:cloud","size":1},{"name":"encoder:latest","size":10},{"name":"bad\nlabel","size":2},{"name":"custom:3b","size":99},{"name":"large:27b","size":99999},{"name":"remote","remote_host":"https://example.org","size":1}]}"#
     }
@@ -72,6 +73,7 @@ test "One malformed Ollama tag does not hide a valid local installation" {
 }
 
 priv layer LocalModels.SlowStart: LocalModels needs { std.sys.Fs } {
+    fn unload(endpoint: str, model: str) -> bool { false }
     fn tags() -> str {
         if !(std.sys.Fs.exists("tags-request") ?? false) {
             let _ = try std.sys.write_text("tags-request", "sent")
@@ -97,6 +99,44 @@ test "Transient catalog and capability failures each receive a bounded retry" {
 }
 
 priv layer LocalModels.Down: LocalModels {
+    fn unload(endpoint: str, model: str) -> bool { false }
     fn tags() -> str { "offline" }
     fn details(name: str) -> str { "" }
+}
+
+test "Stopping a local model preserves history and re-arms cleanup on the next request" {
+    provide { OfflineTools, std.sys.Random.Fixed, std.sys.Env.Test, LlmClient.Fails } {
+        let opts = cli.parse<Options>(["--provider", "ollama", "--model", "small"])?
+        let cfg = configure(opts)?
+        let ui = console()
+        let history: Vec<str> = [user_message("keep")]
+        assert cfg.used_models.is_empty()
+        remember_local_model(mut cfg)
+        remember_local_model(mut cfg)
+        assert cfg.used_models.len() == 1
+        cfg.model = "second"
+        remember_local_model(mut cfg)
+        command(opts, mut ui, mut cfg, mut history, "/stop")?
+        assert cfg.used_models.len() == 1 && cfg.used_models[0] == "small"
+        assert cfg.model == "second" && history[0] == user_message("keep")
+        assert (try turn(mut ui, mut cfg, mut history, "again")).is_err()
+        assert cfg.used_models.len() == 2
+        cfg.model = "offline"
+        remember_local_model(mut cfg)
+        assert (try stop_model(mut cfg)).is_err() && cfg.used_models.len() == 3
+    }
+}
+
+test "Unload requires a local Ollama endpoint and a confirmed unload response" {
+    provide { LocalModels.Fixture, std.sys.Env.Test } {
+        let cfg = configure(cli.parse<Options>(["--provider", "ollama", "--base-url", "https://example.org/v1"])?)?
+        assert (try stop_model(mut cfg)).is_err()
+        cfg.provider = .Custom
+        cfg.local = true
+        remember_local_model(mut cfg)
+        assert cfg.used_models.is_empty() && (try stop_model(mut cfg)).is_err()
+        assert unload_confirmed(r#"{"done":true,"done_reason":"unload"}"#)?
+        assert !unload_confirmed(r#"{"done":true,"done_reason":"stop"}"#)?
+        assert !unload_confirmed(r#"{"error":"missing"}"#)?
+    }
 }

@@ -3,14 +3,15 @@ namespace potato_code
 priv service LocalModels {
     fn tags() -> str
     fn details(name: str) -> str
+    fn unload(endpoint: str, model: str) -> bool
 }
 
 // Probe only the built-in loopback server. A proxy or an explicit model may
 // have different discovery semantics and must never be silently replaced.
-priv fn ollama_info(path: str, body: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+priv fn ollama_info(url: str, body: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
     let cmd = child_command("curl") ?? return ""
     cmd.args = ["-q", "-sf", "--noproxy", "*", "--connect-timeout", "1", "--max-time", "4", "--max-filesize", "2097152",
-        "--url", "http://127.0.0.1:11434/api/$path"]
+        "--globoff", "--url", url.clone()]
     if !body.is_empty() {
         cmd.args.push("--json")
         cmd.args.push(body.clone())
@@ -21,8 +22,55 @@ priv fn ollama_info(path: str, body: str) -> str needs { std.sys.Process, std.sy
 }
 
 pub layer LocalModels.Live: LocalModels needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
-    fn tags() -> str { ollama_info("tags", "") }
-    fn details(name: str) -> str { ollama_info("show", "{\"model\":${quote(name)}}") }
+    fn tags() -> str { ollama_info("http://127.0.0.1:11434/api/tags", "") }
+    fn details(name: str) -> str { ollama_info("http://127.0.0.1:11434/api/show", "{\"model\":${quote(name)}}") }
+    fn unload(endpoint: str, model: str) -> bool {
+        let body = "{\"model\":${quote(model)},\"keep_alive\":0,\"stream\":false}"
+        let raw = ollama_info(endpoint, body)
+        unload_confirmed(raw) ?? false
+    }
+}
+
+priv fn unload_confirmed(raw: str) -> bool fails { std.json.Bad } {
+    let doc = std.json.Cursor.new(raw)
+    doc.bool_or("done", false)? && doc.str_or("done_reason", "")? == "unload"
+}
+
+priv fn unload_url(cfg: Config) -> str {
+    if !(cfg.provider is .Ollama) || !cfg.local { return "" }
+    let root = cfg.endpoint.strip_suffix("/v1/chat/completions") ?? return ""
+    "$root/api/generate"
+}
+
+priv fn remember_local_model(mut cfg: Config) {
+    if !unload_url(cfg).is_empty() && !cfg.model.is_empty() && !cfg.used_models.contains(cfg.model) {
+        cfg.used_models.push(cfg.model.clone())
+    }
+}
+
+priv fn stop_model(mut cfg: Config) -> str needs { LocalModels } fails { Problem } {
+    let url = unload_url(cfg)
+    if url.is_empty() { fail Problem { message: "/stop requires a local Ollama /v1 endpoint." } }
+    if cfg.model.is_empty() { fail Problem { message: "No model selected." } }
+    if !LocalModels.unload(url, cfg.model) {
+        fail Problem { message: "Could not confirm unloading ${cfg.model}. Check ollama ps." }
+    }
+    let remaining: Vec<str> = []
+    for name in cfg.used_models {
+        if name != cfg.model { remaining.push(name.clone()) }
+    }
+    cfg.used_models = move remaining
+    "Unloaded ${cfg.model}. Your next prompt will reload it.\n"
+}
+
+priv fn release_models(cfg: Config) needs { LocalModels, std.sys.Stdio } {
+    let url = unload_url(cfg)
+    if url.is_empty() { return }
+    for name in cfg.used_models {
+        if !LocalModels.unload(url, name) {
+            std.sys.Stdio.eprintln("Could not confirm unloading $name. Check ollama ps.")
+        }
+    }
 }
 
 priv struct Candidate { name: str, bytes: u64 }

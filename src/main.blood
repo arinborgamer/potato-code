@@ -1,7 +1,7 @@
 namespace potato_code
 
 @derive(cli.Command)
-@cli.Command(name: "potato-code", version: "0.3.1", about: "Potato Code — a coding assistant for the current directory.", after_help: "Use /help or /providers at the prompt. EditFile, Bash, SaveMemory and MCP ask for approval.\nKeys: ANTHROPIC_API_KEY, OPENAI_API_KEY, NVIDIA_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY or CUSTOM_API_KEY.\nLocal Ollama requires no key. Custom servers can also use CUSTOM_BASE_URL and CUSTOM_MODEL.")
+@cli.Command(name: "potato-code", version: "0.3.2", about: "Potato Code — a coding assistant for the current directory.", after_help: "Use /help or /providers at the prompt. EditFile, Bash, SaveMemory and MCP ask for approval.\nKeys: ANTHROPIC_API_KEY, OPENAI_API_KEY, NVIDIA_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY or CUSTOM_API_KEY.\nLocal Ollama requires no key. Custom servers can also use CUSTOM_BASE_URL and CUSTOM_MODEL.")
 pub struct Options {
     @cli.Command(help: "anthropic, openai, ollama, nvidia (nim), groq, openrouter or custom", default: "anthropic")
     provider: str
@@ -78,6 +78,7 @@ priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Ve
         output("/skills lists available skills. /<skill-name> [request] loads one for the next turn.\n")?
         output("/mcp lists approved servers and tools. MCP calls ask for separate approval.\n")?
         output("/providers lists provider names and setup options.\n")?
+        if !unload_url(cfg).is_empty() { output("/stop unloads the selected Ollama model without closing this chat. Exit unloads models used here.\n")? }
         if builtin_ollama(cfg) { output("/models lists local Ollama tags. /model auto retries discovery.\n")? }
     } else if name == "/providers" {
         output("Start with --provider <name> and optionally --model <id>.\n")?
@@ -101,6 +102,10 @@ priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Ve
         compact_history(mut ui, mut cfg, mut history, count, arg, false)?
     } else if name == "/sessions" {
         output(list_sessions(ui.project, cfg, ui.session.id)?)?
+    } else if name == "/stop" {
+        if !arg.is_empty() { fail Problem { message: "Use /stop with no arguments." } }
+        let result = stop_model(mut cfg)?
+        output(result)?
     } else if prompt == "/models" {
         output(model_catalog(cfg))?
     } else if prompt == "/model" {
@@ -167,6 +172,7 @@ priv fn repl(opts: Options) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Random, LlmClient, Shell, GitInfo,
         McpClient, PanelInput, LocalModels, std.os.Libc } fails { Problem } {
     let cfg = configure(opts)?
+    defer { release_models(cfg) }
     let tty = std.sys.Stdio.is_tty(0)
     let interactive = tty && std.sys.Stdio.is_tty(1) && (std.sys.Env.var("TERM") ?? "") != "dumb"
     let color = !opts.no_color && (opts.color || (interactive && std.sys.Env.var("NO_COLOR").is_none()))

@@ -9,6 +9,8 @@ priv struct Config {
     stream: bool = true
     tools: bool = true
     local: bool = false
+    // Process-local cleanup list, never serialized into conversation history.
+    used_models: Vec<str> = []
     system: str = INSTRUCTIONS
     window: u64 = 128_000
     threshold: Option<u64> = .None

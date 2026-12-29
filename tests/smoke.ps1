@@ -262,6 +262,7 @@ function Test-Conversation([string]$Provider, [bool]$Allow) {
         Start-Response $second
         Send-Text $second $claude 'fixture done'
         Complete-Response $second $claude $false
+        if ($Provider -eq 'ollama') { Confirm-Unload $listener $client 'fixture-model' }
         $r = Read-Result $client
         Confirm-Result ($r.Code -eq 0 -and $r.Text.Contains('fixture done')) "completion: $($r.ErrorText)"
         Confirm-Result ($r.Text.Contains("`e[2m") -and $r.Text.Contains("`e[31m") -and $r.Text.Contains("`e[32m")) 'ANSI styles'
@@ -346,6 +347,40 @@ function Test-CustomJson([string]$Format) {
     }
 }
 
+function Confirm-Unload($Listener, $Client, [string]$Model) {
+    $req = Receive-Request $Listener $Client
+    try {
+        Confirm-Result ($req.Headers.StartsWith('POST /api/generate HTTP/')) 'wrong Ollama unload route'
+        Confirm-Result ($req.Body.model -ceq $Model -and $req.Body.keep_alive -eq 0 -and !$req.Body.stream) 'wrong unload parameters'
+        Confirm-Result ($req.Body.PSObject.Properties.Name -notcontains 'prompt') 'unexpected generation during unload'
+        Send-Document $req @{done=$true;done_reason='unload';model=$Model}
+    } finally { $req.Socket.Dispose() }
+}
+
+function Test-Stop {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $url = 'http://127.0.0.1:' + $listener.LocalEndpoint.Port
+    $client = Start-Client @('--provider','ollama','--base-url',$url,'--model','tiny') @('first','/stop','second','/model unused','/exit')
+    try {
+        foreach ($prompt in 'first','second') {
+            $req = Receive-Request $listener $client
+            Confirm-Result ($req.Body.messages[-1].content -eq $prompt) 'chat prompt after /stop'
+            if ($prompt -eq 'second') { Confirm-Result ($req.Body.messages[-2].content -eq 'got first') 'lost history after /stop' }
+            Start-Response $req
+            Send-Text $req $false "got $prompt"
+            Complete-Response $req $false $false
+            Confirm-Unload $listener $client 'tiny'
+        }
+        $r = Read-Result $client
+        Confirm-Result ($r.Code -eq 0 -and $r.Text.Contains('Unloaded tiny') -and !$r.ErrorText) 'stop and exit cleanup'
+        Write-Host 'PASS  /stop keeps history, next turn reloads, exit releases only used model'
+    } finally {
+        $listener.Stop()
+        Stop-Client $client
+    }
+}
+
 function Test-ChatOnly {
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $listener.Start()
@@ -398,6 +433,7 @@ function Test-BrokenResponse([string]$Failure) {
             $expected = 'Incomplete SSE'
         }
         $req.Socket.Dispose()
+        if ($Failure -eq '404') { Confirm-Unload $listener $client 'not-installed' }
         $r = Read-Result $client
         Confirm-Result ($r.Code -eq 1 -and $r.ErrorText.Contains($expected)) "expected $expected, got $($r.ErrorText)"
         if ($Failure -eq '404') { Confirm-Result ($r.ErrorText.Contains('ollama list') -and $r.ErrorText.Contains('not-installed')) 'no model recovery hint' }
@@ -641,6 +677,7 @@ function Test-Subdirectory {
         Start-Response $req
         Send-Text $req $false 'nested edit complete'
         Complete-Response $req $false $false
+        Confirm-Unload $listener $client 'llama3.2'
         $r = Read-Result $client
         Confirm-Result ($r.Code -eq 0) "nested task $($r.ErrorText)"
         Stop-Client $client
@@ -651,6 +688,7 @@ function Test-Subdirectory {
         Start-Response $req
         Send-Text $req $false 'done'
         Complete-Response $req $false $false
+        Confirm-Unload $listener $client 'llama3.2'
         $r = Read-Result $client
         Confirm-Result ($r.Code -eq 0) "nested resume $($r.ErrorText)"
         Write-Host 'PASS  nested launch, root policies, scoped Git status, denied memory and repository-relative resume'
@@ -663,7 +701,7 @@ function Test-Subdirectory {
 
 [void][IO.Directory]::CreateDirectory($dir)
 try {
-    Test-Invocation @('--version') 0 '0.3.1'
+    Test-Invocation @('--version') 0 '0.3.2'
     Test-Invocation @('--help') 0 '--base-url'
     Test-Invocation @('--provider','invalid') 2 'Choose --provider'
     Test-Invocation @('--provider','openai') 2 'OPENAI_API_KEY'
@@ -693,6 +731,7 @@ try {
     Test-CustomJson openai
     Test-CustomJson anthropic
     Test-ChatOnly
+    Test-Stop
     Test-Conversation anthropic $false
     Test-BrokenResponse '401'
     Test-BrokenResponse '404'
