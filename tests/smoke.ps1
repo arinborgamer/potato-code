@@ -663,7 +663,7 @@ function Test-Subdirectory {
 
 [void][IO.Directory]::CreateDirectory($dir)
 try {
-    Test-Invocation @('--version') 0 '0.3.0'
+    Test-Invocation @('--version') 0 '0.3.1'
     Test-Invocation @('--help') 0 '--base-url'
     Test-Invocation @('--provider','invalid') 2 'Choose --provider'
     Test-Invocation @('--provider','openai') 2 'OPENAI_API_KEY'
