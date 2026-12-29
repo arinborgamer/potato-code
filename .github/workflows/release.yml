@@ -26,7 +26,7 @@ jobs:
           - runner: ubuntu-24.04
             target: linux-x86_64
             binary: potato-code
-          - runner: macos-15
+          - runner: macos-26
             target: macos-arm64
             binary: potato-code
           - runner: windows-2025
@@ -96,9 +96,11 @@ jobs:
           }
           $bytes = (Get-Item -LiteralPath $binary).Length
           Write-Host "Release size $bytes bytes"
+          if ($IsMacOS -and (& uname -m) -ne "arm64") { throw "Expected an ARM64 runner" }
           if ($IsWindows -and $bytes -ge 2621440) { throw 'Windows binary must be below 2.5 MiB' }
           $version = & (Resolve-Path -LiteralPath $binary).Path --version
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and "v$version" -cne $env:GITHUB_REF_NAME) { throw 'Tag does not match the binary version' }
+          "ARCHIVE_VERSION=v$version" >> $env:GITHUB_ENV
           & ./tests/smoke.ps1 -Binary $binary
           if ($IsWindows) {
             & ./tests/launcher.ps1
@@ -106,17 +108,16 @@ jobs:
           }
 
       - name: Archive the Unix executable with its mode
-        if: github.ref_type == 'tag' && runner.os != 'Windows'
+        if: runner.os != 'Windows'
         shell: bash
-        run: tar -czf "release/potato-code-$GITHUB_REF_NAME-${{ matrix.target }}.tar.gz" -C staging potato-code
+        run: tar -czf "release/potato-code-$ARCHIVE_VERSION-${{ matrix.target }}.tar.gz" -C staging potato-code
 
       - name: Archive the Windows executable
-        if: github.ref_type == 'tag' && runner.os == 'Windows'
+        if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -LiteralPath 'staging/potato-code.exe','staging/Potato Code.cmd' -DestinationPath "release/potato-code-$env:GITHUB_REF_NAME-${{ matrix.target }}.zip"
+        run: Compress-Archive -LiteralPath 'staging/potato-code.exe','staging/Potato Code.cmd' -DestinationPath "release/potato-code-$env:ARCHIVE_VERSION-${{ matrix.target }}.zip"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: github.ref_type == 'tag'
         with:
           name: potato-code-${{ matrix.target }}
           path: release/*
