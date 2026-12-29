@@ -127,6 +127,35 @@ test "Stopping a local model preserves history and re-arms cleanup on the next r
     }
 }
 
+test "Windows cleanup watches inference, not local commands or empty compaction" {
+    let ui = console()
+    assert !starts_request("/compact", ui, [])
+    assert starts_request("/compact focus", ui, ["text"])
+    assert starts_request("hello", ui, [])
+    assert !starts_request("/status", ui, [])
+    assert !starts_request("/models", ui, [])
+    assert ends_watch("/model tiny") && ends_watch("/stop") && ends_watch("/resume")
+    assert !ends_watch("/models") && !ends_watch("/model")
+    assert reserved_command("stop") && reserved_command("permissions") && !reserved_command("review")
+}
+
+test "Revoking approvals preserves history and failed resume keeps active session" {
+    provide { OfflineTools, std.sys.Random.Fixed, std.sys.Env.Test, LlmClient.Fails } {
+        let opts = cli.parse<Options>(["--provider", "ollama", "--model", "small"])?
+        let cfg = configure(opts)?
+        let ui = console()
+        ui.trusted.push("Bash")
+        ui.session.id = "active"
+        let history: Vec<str> = [user_message("keep")]
+        command(opts, mut ui, mut cfg, mut history, "/permissions")?
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("Allowed: Bash")
+        command(opts, mut ui, mut cfg, mut history, "/permissions reset")?
+        assert ui.trusted.is_empty()
+        assert (try command(opts, mut ui, mut cfg, mut history, "/resume missing")).is_err()
+        assert ui.session.id == "active" && cfg.model == "small" && history[0] == user_message("keep")
+    }
+}
+
 test "Unload requires a local Ollama endpoint and a confirmed unload response" {
     provide { LocalModels.Fixture, std.sys.Env.Test } {
         let cfg = configure(cli.parse<Options>(["--provider", "ollama", "--base-url", "https://example.org/v1"])?)?

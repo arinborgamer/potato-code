@@ -1,7 +1,7 @@
 namespace potato_code
 
 @derive(cli.Command)
-@cli.Command(name: "potato-code", version: "0.3.2", about: "Potato Code — a coding assistant for the current directory.", after_help: "Use /help or /providers at the prompt. EditFile, Bash, SaveMemory and MCP ask for approval.\nKeys: ANTHROPIC_API_KEY, OPENAI_API_KEY, NVIDIA_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY or CUSTOM_API_KEY.\nLocal Ollama requires no key. Custom servers can also use CUSTOM_BASE_URL and CUSTOM_MODEL.")
+@cli.Command(name: "potato-code", version: "0.3.3", about: "Potato Code — a coding assistant for the current directory.", after_help: "Use /help or /providers at the prompt. EditFile, Bash, SaveMemory and MCP ask for approval.\nKeys: ANTHROPIC_API_KEY, OPENAI_API_KEY, NVIDIA_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY or CUSTOM_API_KEY.\nLocal Ollama requires no key. Custom servers can also use CUSTOM_BASE_URL and CUSTOM_MODEL.")
 pub struct Options {
     @cli.Command(help: "anthropic, openai, ollama, nvidia (nim), groq, openrouter or custom", default: "anthropic")
     provider: str
@@ -72,6 +72,9 @@ priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Ve
     let arg = prompt[end..].trim()
     if name == "/help" {
         output(HELP)?
+        output("/status shows project, model and session. /resume [id] restores a chat. /new starts fresh.\n")?
+        output("/reload refreshes project instructions, memory and skills from disk.\n")?
+        output("/permissions lists standing approvals. /permissions reset revokes them without clearing history.\n")?
         if ui.rich {
             output("Use ↑/↓ for previous prompts. Esc clears the line, Ctrl+D exits when empty.\nAt a permission prompt press y to allow, n to deny or a to allow this tool for the session.\n")?
         }
@@ -91,6 +94,22 @@ priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Ve
     } else if name == "/skills" {
         if ui.skills.is_empty() { output("No skills discovered.\n")? }
         else { output(skill_list(ui.skills))? }
+    } else if prompt == "/reload" {
+        reload_context(mut ui, mut cfg)?
+        output("Reloaded instructions, memory and ${ui.skills.len()} skills.\n")?
+    } else if prompt == "/status" {
+        let mode = if cfg.tools { "tools enabled" } else { "chat only" }
+        output("${provider_name(cfg.provider)} / ${model_label(cfg)} ($mode)\n")?
+        output("Project ${visible(ui.project.root, false)} | ${git_branch(ui.project.git)}\n")?
+        output("Session ${ui.session.id} | ${ui.trusted.len()} standing approvals\n")?
+        output(usage(cfg, history))?
+    } else if prompt == "/permissions reset" {
+        ui.trusted.clear()
+        output("Revoked standing approvals. Conversation kept.\n")?
+    } else if name == "/permissions" {
+        if !arg.is_empty() { fail Problem { message: "Use /permissions or /permissions reset." } }
+        if ui.trusted.is_empty() { output("No standing approvals.\n")? }
+        for label in ui.trusted { output("Allowed: ${visible(label, false)}\n")? }
     } else if name == "/context" {
         output(usage(cfg, history))?
     } else if name == "/autocompact" {
@@ -102,6 +121,19 @@ priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Ve
         compact_history(mut ui, mut cfg, mut history, count, arg, false)?
     } else if name == "/sessions" {
         output(list_sessions(ui.project, cfg, ui.session.id)?)?
+    } else if name == "/resume" {
+        let saved = resume_session(ui.project, cfg, arg)?
+        let window = window_for(opts, cfg.provider, saved.model)?
+        ui.session = move saved.session
+        cfg.model = move saved.model
+        cfg.window = window
+        if trigger(cfg) > window { cfg.threshold = .None }
+        history = move saved.history
+        ui.trusted.clear()
+        ui.recall.clear()
+        ui.stalls = 0
+        reload_context(mut ui, mut cfg)?
+        output("Resumed ${ui.session.id} with ${cfg.model}. Standing approvals reset.\n")?
     } else if name == "/stop" {
         if !arg.is_empty() { fail Problem { message: "Use /stop with no arguments." } }
         let result = stop_model(mut cfg)?
@@ -131,7 +163,7 @@ priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Ve
         let saved = read_memory(ui.project)?
         if saved.is_empty() { output("No saved preferences for this repository.\n")? }
         else { output(visible(saved, true))? }
-    } else if prompt == "/clear" {
+    } else if prompt == "/clear" || prompt == "/new" {
         history.clear()
         ui.session = new_session()?
         ui.trusted.clear()
@@ -257,8 +289,11 @@ priv fn ends_watch(prompt: str) -> bool {
 }
 
 priv fn dispatch(opts: Options, mut ui: Console, mut cfg: Config, mut history: Vec<str>, prompt: str, tty: bool) -> bool
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, LlmClient, Shell, McpClient, PanelInput, LocalModels } {
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, LlmClient, Shell, McpClient, PanelInput, LocalModels, GitInfo } {
     if prompt.is_empty() { return true }
+    if prompt == "/status" || prompt == "/reload" {
+        ui.project.git = git_snapshot(GitInfo.status(), ui.project.prefix)
+    }
     cfg.interactive = ui.rich
     try {
         if prompt.starts_with("/") {
@@ -278,7 +313,11 @@ priv fn dispatch(opts: Options, mut ui: Console, mut cfg: Config, mut history: V
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, ConsoleHandles, PanelInput.Live,
         Shell.Live, LlmClient.Live, GitInfo.Live, McpClient.Live, LocalModels.Live } {
-        let opts = cli.parse<Options>(std.os.args()) catch { usage => return cli.report(move usage) }
+        let args = std.os.args()
+        let opts = cli.parse<Options>(args) catch { usage => return cli.report(move usage) }
+        if args.is_empty() && std.sys.Stdio.is_tty(0) && (std.sys.Env.var("ANTHROPIC_API_KEY") ?? "").trim().is_empty() {
+            opts.provider = "ollama"
+        }
         repl(opts) catch {
             Problem { message } => {
                 std.sys.Stdio.eprintln("Potato Code: $message")

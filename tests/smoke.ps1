@@ -522,7 +522,7 @@ function Test-Context {
         $id = [regex]::Match($r.Text, '\* ([0-9a-f]{24})  smaller').Groups[1].Value
         Confirm-Result ($id.Length -eq 24) "no saved session $($r.Text)"
         Stop-Client $client
-        $client = Start-Client ($opts + '--resume') @('/memory', 'next task', '/quit')
+        $client = Start-Client ($opts + '--resume') @('/new',"/resume $id",'/memory', 'next task', '/quit')
         $req = Receive-Request $listener $client
         $messages = $req.Body.messages
         Confirm-Result ($messages.Count -eq 3 -and $messages[1].content.Contains('condensed fixture')) 'session did not restore compacted history'
@@ -534,7 +534,7 @@ function Test-Context {
         Send-Text $req $false 'resumed OK'
         Complete-Response $req $false $false
         $r = Read-Result $client
-        Confirm-Result ($r.Code -eq 0 -and $r.Text.Contains('Prefer offline checks')) "resume $($r.ErrorText)"
+        Confirm-Result ($r.Code -eq 0 -and $r.Text.Contains('Prefer offline checks') -and $r.Text.Contains("Resumed $id with smaller")) "resume $($r.ErrorText)"
         Test-Invocation ($opts + @('--session',$id)) 0 'No saved preferences' @('/memory clear','/memory','/clear','/quit')
         $sessionDir = Join-Path $stateDir 'sessions'
         $rows = [IO.File]::ReadAllLines((Join-Path $sessionDir "$id.jsonl"), $utf8)
@@ -722,7 +722,7 @@ function Test-Subdirectory {
 
 [void][IO.Directory]::CreateDirectory($dir)
 try {
-    Test-Invocation @('--version') 0 '0.3.2'
+    Test-Invocation @('--version') 0 '0.3.3'
     Test-Invocation @('--help') 0 '--base-url'
     Test-Invocation @('--provider','invalid') 2 'Choose --provider'
     Test-Invocation @('--provider','openai') 2 'OPENAI_API_KEY'
@@ -741,6 +741,10 @@ try {
     Test-Invocation @('--provider','ollama','--session','missing') 2 'No matching session'
     Test-Invocation @('--provider','ollama','--no-color') 0 'Cleared conversation' @('/help','/clear','/quit')
     Test-Invocation @('--provider','ollama') 0 'Auto-compact' @('/context','/quit')
+    Test-Invocation @('--provider','ollama') 0 'standing approvals' @('/status','/exit')
+    Test-Invocation @('--provider','ollama') 0 'Reloaded instructions' @('/reload','/exit')
+    Test-Invocation @('--provider','ollama') 0 'No standing approvals' @('/permissions reset','/permissions','/quit')
+    Test-Invocation @('--provider','ollama') 1 'No matching session' @('/resume missing')
     Test-Conversation anthropic $true
     Test-Conversation openai $true
     Test-Conversation ollama $true
