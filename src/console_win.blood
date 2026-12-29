@@ -60,7 +60,7 @@ priv fn read_win_keys(handle: u64, deadline: u64, mut high: u16, mut queue: std.
         }
         for i in 0..count.to_u64() {
             win_key_bytes(mut queue, mut high, batch.items[i])
-            if queue.len() > 262_160 { fail Problem { message: "Input line exceeds 256 KiB." } }
+            if queue.len() > INPUT_QUEUE_LIMIT { fail Problem { message: "Input line exceeds 256 KiB." } }
         }
     }
 }

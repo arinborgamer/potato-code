@@ -79,6 +79,26 @@ test "Lost or malformed JSONL index recovers from session headers without leakin
     }
 }
 
+test "Deleted JSONL files are omitted from the list and implicit resume only" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let project = Project { home: "/u", id: "garden" }
+        let cfg = demo_config(.OpenAI)
+        let first = Session { id: "111111111111111111111111" }
+        let second = Session { id: "222222222222222222222222" }
+        checkpoint(project, mut first, cfg, [user_message("keep")])?
+        std.sys.Clock.Test.advance(std.time.nanos(1000))
+        checkpoint(project, mut second, cfg, [user_message("remove")])?
+        std.sys.Fs.remove("/u/sessions/${second.id}.jsonl")?
+        assert resume_session(project, cfg, "")?.session.id == first.id
+        assert (try resume_session(project, cfg, second.id)).is_err()
+        let listed = list_sessions(project, cfg, "")?
+        assert listed.contains(first.id) && !listed.contains(second.id)
+        std.sys.Fs.remove("/u/sessions/${first.id}.jsonl")?
+        assert list_sessions(project, cfg, "")?.starts_with("No sessions")
+        assert (try resume_session(project, cfg, "")).is_err()
+    }
+}
+
 test "Compacting a JSONL session replaces the old history and truncated records fail closed" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed } {
         let project = Project { home: "/u", id: "garden" }

@@ -48,7 +48,7 @@ test "Rich tool cards correlate one permission with a complete unified hunk and 
         ui.rich = true
         ui.color = true
         std.sys.write_text("garden.txt", "first\nred apple\nlast\n")?
-        std.sys.Stdio.Capture.feed_text("a\n")
+        std.sys.Stdio.Capture.feed_text("always\n")
         let cfg = demo_config(.OpenAI)
         let history: Vec<str> = []
         let calls: Vec<Invocation> = [
@@ -84,6 +84,17 @@ test "Only explicit keys can grant permission and paste never counts as approval
     assert ed.field.text() == "y"
 }
 
+test "Plain input needs the full word always for standing permission" {
+    provide { OfflineTools } {
+        let ui = console()
+        std.sys.Stdio.Capture.feed_text("a\nalways\n")
+        assert !allow(mut ui, "Bash")?
+        assert ui.trusted.is_empty()
+        assert allow(mut ui, "Bash")?
+        assert ui.trusted.contains("Bash")
+    }
+}
+
 test "The first streaming token clears the waiting line once and summaries stay private" {
     provide { std.sys.Stdio.Capture } {
         let state = StreamState { waiting: true }
@@ -116,6 +127,8 @@ test "Input frames reserve a caret cell and status uses the current model, branc
     let malicious = "ok\n\x1b[2J"
     let (safe, _) = input_frame(panel, malicious, malicious.len(), 64, 24)
     assert !safe.contains("\x1b[2J") && safe.contains("\\n<27>")
+    let (small, _) = input_frame(panel, malicious, malicious.len(), 54, 3)
+    assert !small.contains("\x1b[2J") && small.contains("\\n<27>")
 }
 
 test "Diff hunks preserve correct offsets, CRLF, missing final newline and file creation" {
@@ -130,6 +143,16 @@ test "Diff hunks preserve correct offsets, CRLF, missing final newline and file 
     assert final_lf.contains("- apple") && final_lf.contains("+ apple")
     let remove = unified_diff("n", "only\n", "", false)
     assert remove.contains("@@ -1,1 +0,0 @@")
+}
+
+test "Unified previews separate distant edits and escape control codes in added lines" {
+    let original = "one\nleft\nkeep this line\nright\nfive\n"
+    let changed = "ONE\nleft\nkeep this line\nright\nFIVE\x1b[2J\n"
+    let patch = unified_diff("doc", original, changed, false)
+    assert patch.contains("@@ -1,2 +1,2 @@") && patch.contains("@@ -4,2 +4,2 @@")
+    assert !patch.contains("keep this line")
+    assert !patch.contains("\x1b[2J") && patch.contains("+ FIVE<27>[2J")
+    assert unified_diff("empty", "", "", true).contains("empty file")
 }
 
 test "Long tool arguments wrap on complete cells without dropping characters" {

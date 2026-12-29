@@ -4,7 +4,8 @@ param(
     [ValidateRange(3, 1000)][int]$Runs = 51,
     [string]$Binary = (Join-Path $PSScriptRoot 'potato-code.exe'),
     [string]$QwenRoot,
-    [switch]$Save
+    [switch]$Save,
+    [string]$BaselineBinary
 )
 
 Set-StrictMode -Version Latest
@@ -111,7 +112,7 @@ function Get-BenchReport($Samples, [IO.FileInfo]$Executable, [string]$Command, [
         cpu = $cpu
         command = $Command
         methodology = 'Fresh process from Start through WaitForExit. Isolated empty workspace and profile, redirected output, no cache flush. PeakWorkingSetSize of the launched process from its retained handle.'
-        interleaved = [bool]$QwenRoot
+        interleaved = [bool]($QwenRoot -or $BaselineBinary)
         runs = $Runs
         first_ms = $Samples[0].elapsed_ms
         median_ms = [Math]::Round($median, 4)
@@ -123,27 +124,39 @@ function Get-BenchReport($Samples, [IO.FileInfo]$Executable, [string]$Command, [
 
 $sandbox = Join-Path ([IO.Path]::GetTempPath()) ('potato-bench-' + [guid]::NewGuid().ToString('N'))
 $potato = [Collections.Generic.List[object]]::new()
+$baseline = [Collections.Generic.List[object]]::new()
 $qwen = [Collections.Generic.List[object]]::new()
 try {
     $work = [IO.Directory]::CreateDirectory($sandbox).FullName
     $native = New-BenchProcess $file.FullName $work
+    $clients = @(@{ Info = $native; Samples = $potato })
+    if ($BaselineBinary) {
+        $previous = Get-Item -LiteralPath $BaselineBinary
+        $clients += @{ Info = New-BenchProcess $previous.FullName $work; Samples = $baseline }
+    }
     if ($QwenRoot) {
         $node = Get-Item -LiteralPath (Join-Path $QwenRoot 'node/node.exe')
         $entry = Get-Item -LiteralPath (Join-Path $QwenRoot 'lib/cli-entry.js')
         $reference = New-BenchProcess $node.FullName $work $entry.FullName
+        $clients += @{ Info = $reference; Samples = $qwen }
         $bundle = Get-ChildItem -LiteralPath $QwenRoot -Recurse -File -Force | Measure-Object Length -Sum
     }
-    # Alternate the launch order to distribute load drift across both clients.
+    # Rotate the first client each round so all versions share the same conditions.
     for ($i = 1; $i -le $Runs; $i++) {
-        if ($QwenRoot -and $i % 2 -eq 0) { $qwen.Add((Get-BenchSample $reference $i)) }
-        $potato.Add((Get-BenchSample $native $i))
-        if ($QwenRoot -and $i % 2 -eq 1) { $qwen.Add((Get-BenchSample $reference $i)) }
+        for ($j = 0; $j -lt $clients.Count; $j++) {
+            $client = $clients[($i - 1 + $j) % $clients.Count]
+            $client.Samples.Add((Get-BenchSample $client.Info $i))
+        }
     }
 } finally {
     if ([IO.Directory]::Exists($sandbox)) { [IO.Directory]::Delete($sandbox, $false) }
 }
 
 $result = Get-BenchReport $potato $file "$($file.Name) --version" $file.Length
+if ($BaselineBinary) {
+    $result.previous_release = Get-BenchReport $baseline $previous "$($previous.Name) --version" $previous.Length
+    [pscustomobject]$result.previous_release | Select-Object -Property * -ExcludeProperty samples
+}
 if ($QwenRoot) {
     $other = Get-BenchReport $qwen $node 'node/node.exe lib/cli-entry.js --version' $bundle.Sum
     $other.runtime = (& $node.FullName --version).Trim()
@@ -157,4 +170,4 @@ if ($Save) {
     $json = ($result | ConvertTo-Json -Depth 6).ReplaceLineEndings("`n") + "`n"
     [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'bench-results.json'), $json)
 }
-[pscustomobject]$result | Select-Object -Property * -ExcludeProperty samples, qwen_code
+[pscustomobject]$result | Select-Object -Property * -ExcludeProperty samples, qwen_code, previous_release

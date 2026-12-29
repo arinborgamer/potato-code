@@ -193,6 +193,20 @@ priv fn checkpoint(project: Project, mut session: Session, cfg: Config, history:
     }
 }
 
+// A user may remove a transcript between launches. Only check candidates
+// needed for this query. An existing but damaged session still fails on read.
+priv fn recent_sessions(dir: str, index: str, project: Project, cfg: Config, limit: u64)
+    -> Vec<SessionInfo> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let selected: Vec<SessionInfo> = []
+    for row in catalog(dir, index)? {
+        if !matches_session(row, project, cfg) { continue }
+        if !std.sys.Fs.exists(std.path.join(dir, "${row.id}.jsonl"))? { continue }
+        selected.push(row.clone())
+        if selected.len() == limit { break }
+    }
+    selected
+}
+
 priv fn list_sessions(project: Project, cfg: Config, current: str) -> str
     needs { std.sys.Fs } fails { Problem } {
     let dir = sessions_dir(project)?
@@ -200,20 +214,16 @@ priv fn list_sessions(project: Project, cfg: Config, current: str) -> str
     let rows = try {
         let guard = std.sys.Fs.lock_path(index)?
         defer guard.release()
-        catalog(dir, index)?
+        recent_sessions(dir, index, project, cfg, 30)?
     } catch {
         std.sys.IoError { kind, .. } => fail Problem { message: "Cannot list sessions ($kind)." }
     }
+    if rows.is_empty() { return "No sessions for this repository and provider endpoint.\n" }
     let out = "Recent sessions (newest first)\n"
-    let count: u64 = 0
     for row in rows {
-        if !matches_session(row, project, cfg) { continue }
         let mark = if row.id == current { "*" } else { " " }
         out.push("$mark ${row.id}  ${row.model}\n")
-        count += 1
-        if count == 30 { break }
     }
-    if count == 0 { return "No sessions for this repository and provider endpoint.\n" }
     out
 }
 
@@ -226,12 +236,9 @@ priv fn resume_session(project: Project, cfg: Config, wanted: str) -> Resume
         defer guard.release()
         let id = wanted.clone()
         if id.is_empty() {
-            for row in catalog(dir, index)? {
-                if matches_session(row, project, cfg) {
-                    id = row.id.clone()
-                    break
-                }
-            }
+            let latest = recent_sessions(dir, index, project, cfg, 1)?
+            if latest.is_empty() { fail missing_session() }
+            id = latest[0].id.clone()
         }
         if !valid_id(id) { fail missing_session() }
         let reader = session_reader(std.path.join(dir, "$id.jsonl"))?

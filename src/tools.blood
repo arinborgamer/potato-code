@@ -88,7 +88,7 @@ priv fn allow(mut ui: Console, label: str) -> bool needs { std.sys.Stdio, PanelI
     }
     let .Some(answer) = reply else { return false }
     let choice = answer.trim().ascii_lower_str()
-    if choice == "always" || choice == "a" {
+    if choice == "always" {
         ui.trusted.push(label.clone())
         return true
     }

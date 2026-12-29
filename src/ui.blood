@@ -2,6 +2,10 @@ namespace potato_code
 
 priv struct Problem { message: str }
 
+priv const INPUT_LIMIT: u64 = 262_144
+// Leave room for the two VT bracketed-paste markers around a full-size line.
+priv const INPUT_QUEUE_LIMIT: u64 = INPUT_LIMIT + 16
+
 /// One input buffer for the REPL and approval prompts. A pipe can deliver several
 /// complete lines, or just the first few bytes of a Unicode character, per read.
 priv struct Console {
@@ -32,7 +36,7 @@ priv fn read_line(mut ui: Console) -> Option<str> needs { std.sys.Stdio } fails 
         let end = ui.input.len()
         for i in start..end {
             if ui.input.view_of()[i] == '\n' {
-                if i > 262_144 { fail Problem { message: "Input line exceeds 256 KiB." } }
+                if i > INPUT_LIMIT { fail Problem { message: "Input line exceeds 256 KiB." } }
                 let s = ui.input.to_str_range(0, i) catch {
                     std.Malformed { .. } => fail Problem { message: "Expected UTF-8 input." }
                 }
@@ -40,7 +44,7 @@ priv fn read_line(mut ui: Console) -> Option<str> needs { std.sys.Stdio } fails 
                 return .Some(s.trim_end())
             }
         }
-        if end > 262_144 { fail Problem { message: "Input line exceeds 256 KiB." } }
+        if end > INPUT_LIMIT { fail Problem { message: "Input line exceeds 256 KiB." } }
         start = end
         let n = std.sys.Stdio.read_in(mut ui.input) catch {
             std.sys.IoError { .. } => fail Problem { message: "Cannot read terminal input." }
@@ -159,57 +163,45 @@ priv fn line_style(text: str) -> str {
     "CRLF"
 }
 
-// Keep the line terminator distinction when comparing the two files. The
-// common prefix/suffix are elided except for one neighboring line per side.
-priv fn diff_lines(text: str) -> Vec<str> {
-    let lines = text.split("\n")
-    if text.ends_with("\n") || text.is_empty() { let _ = lines.pop() ?? "" }
-    lines
-}
-
-priv fn hunk_line(mut out: str, line: str, sign: str, color: str, unterminated: bool) {
-    let body = if !unterminated && line.ends_with("\r") { line.strip_suffix("\r") ?? "" } else { line.clone() }
-    let safe = visible(body, false)
-    out.push("    ${paint(true, color, "$sign $safe")}\n")
-    if unterminated { out.push(paint(true, "2", "    \\ No newline at end of file\n")) }
-}
-
+// The diff package finds independent hunks. Only repository data is escaped,
+// leaving the UI's own formatting and the numeric line ranges intact.
 priv fn unified_diff(path: str, original: str, changed: str, create: bool) -> str {
-    let a = diff_lines(original)
-    let b = diff_lines(changed)
-    let a_open = !original.ends_with("\n")
-    let b_open = !changed.ends_with("\n")
-    let first: u64 = 0
-    while first < a.len() && first < b.len() && a[first] == b[first] {
-        if (first + 1 == a.len() && a_open) != (first + 1 == b.len() && b_open) { break }
-        first += 1
-    }
-    let end_a = a.len()
-    let end_b = b.len()
-    if a_open == b_open {
-        while end_a > first && end_b > first && a[end_a - 1] == b[end_b - 1] {
-            end_a -= 1
-            end_b -= 1
-        }
-    }
-    let context: u64 = if end_a < a.len() { 1 } else { 0 }
-    let start = std.u64.saturating_sub(first, 1)
-    let n_a = end_a + context - start
-    let n_b = end_b + context - start
-    let from = if n_a == 0 { 0 } else { start + 1 }
-    let to = if n_b == 0 { 0 } else { start + 1 }
     let safe = visible(path, false)
     let old_name = if create { "/dev/null" } else { "a/$safe" }
     let out = paint(true, "2", "    --- $old_name\n    +++ b/$safe\n")
-    out.push(paint(true, "36", "    @@ -$from,$n_a +$to,$n_b @@\n"))
-    if line_style(original) != line_style(changed) && !create {
-        out.push(paint(true, "2", "    line endings  ${line_style(original)} -> ${line_style(changed)}\n"))
+    if original == changed {
+        let note = if create { "Create empty file" } else { "No content changes" }
+        out.push(paint(true, "2", "    $note\n"))
+        return out
     }
-    if start < first { hunk_line(mut out, a[start], " ", "2", false) }
-    for i in first..end_a { hunk_line(mut out, a[i], "-", "31", a_open && i + 1 == a.len()) }
-    for i in first..end_b { hunk_line(mut out, b[i], "+", "32", b_open && i + 1 == b.len()) }
-    if context > 0 { hunk_line(mut out, a[end_a], " ", "2", a_open && end_a + 1 == a.len()) }
+    let before = line_style(original)
+    let after = line_style(changed)
+    if before != after && !create {
+        out.push(paint(true, "2", "    line endings  $before -> $after\n"))
+    }
+    let patch = diff.format_unified(original, changed, old_name, "b/$safe", 1)
+    let rows = diff.patch_rows(patch)
+    while rows.next() is .Some(row) {
+        if row is .HunkHeader { header, .. } {
+            let old = "-${header.a_start},${header.a_count}"
+            let new = "+${header.b_start},${header.b_count}"
+            out.push(paint(true, "36", "    @@ $old $new @@\n"))
+        } else if row is .Add { text, .. } {
+            hunk_line(mut out, patch, text, "+", "32")
+        } else if row is .Delete { text, .. } {
+            hunk_line(mut out, patch, text, "-", "31")
+        } else if row is .Context { text, .. } {
+            hunk_line(mut out, patch, text, " ", "2")
+        } else if row is .NoNewline { .. } {
+            out.push(paint(true, "2", "    \\ No newline at end of file\n"))
+        }
+    }
     out
+}
+
+priv fn hunk_line(mut out: str, patch: [u8], span: diff.Span, sign: str, color: str) {
+    let safe = visible(std.text.from_utf8_lossy(span.slice(patch)), false)
+    out.push("    ${paint(true, color, "$sign $safe")}\n")
 }
 
 priv fn show_diff(ui: Console, before: str, after: str) needs { std.sys.Stdio } fails { Problem } {
@@ -327,7 +319,7 @@ priv fn approval_bar(cols: u64) -> str {
 priv fn input_frame(panel: Panel, text: str, caret: u64, cols: u64, rows: u64) -> (str, u64) {
     let width = std.num.min(cols, 116)
     if width < 10 || rows < 4 {
-        let hint = fit_label(text, std.u64.saturating_sub(width, 3))
+        let hint = fit_label(visible(text, false), std.u64.saturating_sub(width, 3))
         return ("\x1b8\r\x1b[2K> $hint\x1b[?25h", 2 + hint.str_width())
     }
     let space = width - 6
@@ -425,7 +417,7 @@ priv fn dispatch_key(mut editor: Editor, recall: Vec<str>, approval: bool, ev: t
         if approval { return .Submit("n") }
         let start = span.off.to_u64()
         let n = span.len.to_u64()
-        if n > 262_144 || start + n > bytes.len() { fail Problem { message: "Invalid or excessive paste." } }
+        if n > INPUT_LIMIT || start + n > bytes.len() { fail Problem { message: "Invalid or excessive paste." } }
         let pasted = std.text.from_utf8_lossy(bytes[start..start + n])
         let _ = editor.field.paste(pasted)
     }
@@ -498,12 +490,12 @@ priv fn panel_loop(mut host: terminal.Host, mut ui: Console, panel: Panel) -> Op
             let action = dispatch_key(mut editor, ui.recall, approval, ev, queue)?
             if action is .Quit { return .None }
             if action is .Submit(reply) {
-                if reply.len() > 262_144 { fail Problem { message: "Input line exceeds 256 KiB." } }
+                if reply.len() > INPUT_LIMIT { fail Problem { message: "Input line exceeds 256 KiB." } }
                 return .Some(reply)
             }
         }
         terminal.compact_input(mut input, mut queue)
-        if queue.len() > 262_160 || editor.field.text().len() > 262_144 {
+        if queue.len() > INPUT_QUEUE_LIMIT || editor.field.text().len() > INPUT_LIMIT {
             fail Problem { message: "Input line exceeds 256 KiB." }
         }
     }

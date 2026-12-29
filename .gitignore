@@ -1,4 +1,6 @@
 .blood/
+/dist/potato-code-*.zip
+/dist/SHA256SUMS.txt
 *.exe
 !/potato-code.exe
 *.dll
