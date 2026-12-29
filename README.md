@@ -305,13 +305,13 @@ On Windows x86-64, v0.3.1 passed **93/93** tests in each build mode and **41/41*
 
 Live tests used `granite4:3b` on local Ollama. Both custom formats completed a ReadFile tool call and saved the response with streaming enabled and disabled. Tests for hosted providers used local HTTP fixtures. Authenticated inference against those providers remains unverified.
 
-The [release workflow](.github/workflows/release.yml) builds on Linux x86-64, macOS arm64 and Windows x86-64 for pull requests, pushes to `master` or `main` and `v*` tags. It strips debug symbols where supported and enforces the 2.5 MiB Windows limit. Only matching version tags publish archives and checksums after all targets pass. See [Contributing](CONTRIBUTING.md).
+The [release workflow](.github/workflows/release.yml) builds on Linux x86-64, macOS arm64 and Windows x86-64 for pull requests, pushes to `master` or `main` and `v*` tags. Windows and Linux builds passed. The hosted macOS ARM64 runner was unavailable, so v1.0.0 contains verified Windows and Linux builds only.
 
-## Potato Code vs. Node.js coding agents (v0.3.1 benchmark)
+## Historical benchmark (v0.0.9 and v0.1.0)
 
 The new providers and fixes added **36 KiB** to the Windows executable. We timed both releases in the same run alongside one installed Node.js agent, [Qwen Code 0.24.4](https://github.com/QwenLM/qwen-code/releases/tag/v0.24.4).
 
-| Windows x86-64 | Potato Code 0.3.1 | Potato Code 0.3.0 | Qwen Code 0.24.4 |
+| Windows x86-64 | Potato Code 0.1.0 | Potato Code 0.0.9 | Qwen Code 0.24.4 |
 | --- | ---: | ---: | ---: |
 | Runtime | Native Blood | Native Blood | Bundled Node.js v22.23.2 |
 | On disk | **1.88 MiB** | 1.85 MiB | 213.60 MiB |
@@ -324,11 +324,11 @@ The timing and RAM figures cover `--version` only. Disk size counts each native 
 
 ## Measurements
 
-Windows 11 26H2 x64 (build 26300.10248), Intel Core i5-9300H, Blood 0.0.25, Clang and LLD 20.1.8. The benchmarked v0.3.1 `potato-code.exe` is **1,971,712 bytes** with `--opt z --lto full`. Neither `llvm-strip` nor `strip` was installed locally. `llvm-readobj` reported zero COFF symbols and only a reproducible-build marker in the debug directory. No executable packer was used.
+Windows 11 26H2 x64 (build 26300.10248), Intel Core i5-9300H, Blood 0.0.25, Clang and LLD 20.1.8. The benchmarked v0.1.0 `potato-code.exe` is **1,971,712 bytes** with `--opt z --lto full`. Neither `llvm-strip` nor `strip` was installed locally. `llvm-readobj` reported zero COFF symbols and only a reproducible-build marker in the debug directory. No executable packer was used.
 
 [bench.ps1](bench.ps1) launched 51 fresh processes per client, rotating the launch order and leaving Windows filesystem caches intact. The first sample measures the first launch of that run. Timing spans process creation to exit. Peak RAM is the highest Windows `PeakWorkingSetSize` for the measured process. Qwen Code ran via its bundled Node executable and CLI entry, excluding the command wrapper. The results exclude interactive sessions, subprocesses and inference.
 
-The v0.3.0 executable matched the SHA-256 hash in its [original report](.ecc/benchmarks/potato-code-0.3.0.json). The [paired measurements](bench-results.json) include all 153 samples.
+The v0.0.9 executable matched the SHA-256 hash in its [original report](.ecc/benchmarks/potato-code-0.3.0.json). The [paired measurements](bench-results.json) include all 153 samples. Artifact names preserve the original v0.3.0 and v0.3.1 build identifiers.
 
 ```powershell
 .\bench.ps1 -Runs 51
