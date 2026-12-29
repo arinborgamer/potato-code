@@ -38,14 +38,6 @@ priv fn new_session() -> Session needs { std.sys.Random } fails { Problem } {
     Session { id: std.text.to_hex(bytes) }
 }
 
-priv fn provider_name(provider: Provider) -> str {
-    match provider {
-        .Anthropic => "anthropic"
-        .OpenAI => "openai"
-        .Ollama => "ollama"
-    }
-}
-
 priv fn valid_id(id: str) -> bool {
     if id.len() != 24 { return false }
     for i in 0..id.len() {

@@ -304,7 +304,9 @@ priv fn child_command(name: str) -> std.sys.Command needs { std.sys.Fs, std.sys.
     let env: Vec<str> = []
     for pair in std.sys.Env.vars() {
         let key = pair.0.ascii_lower_str()
-        if key == "anthropic_api_key" || key == "openai_api_key" || key == "bash_env"
+        if key == "anthropic_api_key" || key == "openai_api_key" || key == "nvidia_api_key"
+            || key == "nim_api_key" || key == "openrouter_api_key" || key == "groq_api_key"
+            || key == "custom_api_key" || key == "bash_env"
             || key == "env" || key.starts_with("bash_func_") { continue }
         env.push("${pair.0}=${pair.1}")
     }

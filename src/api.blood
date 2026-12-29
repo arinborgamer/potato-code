@@ -1,13 +1,13 @@
 namespace potato_code
 
-@derive(Copy, Eq)
-priv enum Provider { Anthropic, OpenAI, Ollama }
-
 priv struct Config {
     provider: Provider
     model: str
     endpoint: str
     key: str = ""
+    auth: str = ""
+    stream: bool = true
+    local: bool = false
     system: str = INSTRUCTIONS
     window: u64 = 128_000
     threshold: Option<u64> = .None
@@ -43,7 +43,7 @@ priv fn quote(s: str) -> str { std.json.encode(s) }
 // Model, description, prompt and result strings go through the JSON encoder.
 priv fn schema(provider: Provider, name: str, description: str, shape: str) -> str {
     let fields = "\"name\":${quote(name)},\"description\":${quote(description)}"
-    if provider is .Anthropic { return "{$fields,\"input_schema\":$shape}" }
+    if messages_api(provider) { return "{$fields,\"input_schema\":$shape}" }
     "{\"type\":\"function\",\"function\":{$fields,\"parameters\":$shape}}"
 }
 
@@ -68,14 +68,14 @@ priv fn schemas(provider: Provider) -> str {
 }
 
 priv fn request_body(cfg: Config, history: Vec<str>) -> str {
-    let body = "{\"model\":${quote(cfg.model)},\"stream\":true,"
+    let body = "{\"model\":${quote(cfg.model)},\"stream\":${cfg.stream},"
     if !cfg.summarizing {
         body.push("\"tools\":[${schemas(cfg.provider)}")
         if !cfg.mcp_schemas.is_empty() { body.push(",${cfg.mcp_schemas}") }
         body.push("],")
     }
     let instructions = quote(cfg.system)
-    if cfg.provider is .Anthropic {
+    if messages_api(cfg.provider) {
         let limit: u64 = if cfg.summarizing { 2048 } else { 8192 }
         body.push("\"max_tokens\":$limit,\"system\":$instructions,\"messages\":[")
     } else {
@@ -89,6 +89,7 @@ priv fn request_body(cfg: Config, history: Vec<str>) -> str {
 priv struct StreamState {
     reply: Reply = Reply {}
     parser: http.SseParser = http.SseParser.new()
+    document: std.bytes.Bytes = std.bytes.Bytes.new()
     done: bool = false
     silent: bool = false
     waiting: bool = false
@@ -121,24 +122,29 @@ priv fn slot(mut state: StreamState, index: u64, create: bool) -> u64 fails { Pr
     state.reply.calls.len() - 1
 }
 
+priv fn content_block(mut state: StreamState, block: std.json.Cursor, index: u64, complete: bool)
+    needs { std.sys.Stdio } fails { Problem, std.json.Bad } {
+    let flavor = block.field("type")?.as_str()?
+    if flavor == "text" {
+        token(mut state, block.str_or("text", "")?)?
+    } else if flavor == "tool_use" {
+        let n = slot(mut state, index, true)?
+        if !state.reply.calls[n].id.is_empty() { fail Problem { message: "Duplicate tool block." } }
+        state.reply.calls[n].id = block.field("id")?.as_str()?
+        state.reply.calls[n].name = block.field("name")?.as_str()?
+        if block.opt_field("input")? is .Some(input) {
+            state.reply.calls[n].initial = std.text.from_utf8_lossy(input.raw()?)
+        }
+        state.reply.calls[n].closed = complete
+    }
+}
+
 priv fn anthropic_event(mut state: StreamState, doc: std.json.Cursor)
     needs { std.sys.Stdio } fails { Problem, std.json.Bad } {
     let kind = doc.field("type")?.as_str()?
     let index = doc.u64_or("index", 0)?
     if kind == "content_block_start" {
-        let block = doc.field("content_block")?
-        let flavor = block.field("type")?.as_str()?
-        if flavor == "text" {
-            token(mut state, block.str_or("text", "")?)?
-        } else if flavor == "tool_use" {
-            let n = slot(mut state, index, true)?
-            if !state.reply.calls[n].id.is_empty() { fail Problem { message: "Duplicate tool block." } }
-            state.reply.calls[n].id = block.field("id")?.as_str()?
-            state.reply.calls[n].name = block.field("name")?.as_str()?
-            if block.opt_field("input")? is .Some(input) {
-                state.reply.calls[n].initial = std.text.from_utf8_lossy(input.raw()?)
-            }
-        }
+        content_block(mut state, doc.field("content_block")?, index, false)?
     } else if kind == "content_block_delta" {
         let delta = doc.field("delta")?
         let flavor = delta.field("type")?.as_str()?
@@ -173,13 +179,13 @@ priv fn openai_tool(mut state: StreamState, item: std.json.Cursor, ordinal: u64)
     }
 }
 
-priv fn openai_event(mut state: StreamState, doc: std.json.Cursor)
+priv fn openai_event(mut state: StreamState, doc: std.json.Cursor, field: str)
     needs { std.sys.Stdio } fails { Problem, std.json.Bad } {
     let choices = doc.field("choices")?
     while choices.next_elem()? is .Some(choice) {
         if choice.u64_or("index", 0)? != 0 { continue }
         if !state.reply.stop_reason.is_empty() { fail Problem { message: "Data after finish_reason." } }
-        if choice.opt_field("delta")? is .Some(delta) {
+        if choice.opt_field(field)? is .Some(delta) {
             token(mut state, delta.str_or("content", "")?)?
             if delta.opt_field("tool_calls")? is .Some(list) {
                 let items = list
@@ -199,7 +205,7 @@ priv fn openai_event(mut state: StreamState, doc: std.json.Cursor)
 priv fn dispatch_event(mut state: StreamState, provider: Provider, data: str)
     needs { std.sys.Stdio } fails { Problem, std.json.Bad } {
     if state.done { fail Problem { message: "Unexpected event after end of stream." } }
-    if !(provider is .Anthropic) && data.trim() == "[DONE]" {
+    if !messages_api(provider) && data.trim() == "[DONE]" {
         state.done = true
         return
     }
@@ -207,8 +213,32 @@ priv fn dispatch_event(mut state: StreamState, provider: Provider, data: str)
     if doc.opt_field("error")?.is_some() || doc.str_or("type", "")? == "error" {
         fail Problem { message: "Provider returned an error during streaming. Check model, credentials and quota." }
     }
-    if provider is .Anthropic { anthropic_event(mut state, doc)? }
-    else { openai_event(mut state, doc)? }
+    if messages_api(provider) { anthropic_event(mut state, doc)? }
+    else { openai_event(mut state, doc, "delta")? }
+}
+
+// Validate the entire JSON reply before displaying it or dispatching a tool.
+// Reuse SSE's argument, stop reason, ID and tool count validation.
+priv fn json_reply(provider: Provider, raw: str) -> Reply
+    needs { std.sys.Stdio } fails { Problem, std.json.Bad } {
+    let doc = one_object(raw)?
+    if doc.opt_field("error")?.is_some() || doc.str_or("type", "")? == "error" {
+        fail Problem { message: "The provider returned an error. Check model, credentials and quota." }
+    }
+    let state = StreamState { silent: true, done: true }
+    if messages_api(provider) {
+        let blocks = doc.field("content")?
+        let index: u64 = 0
+        while blocks.next_elem()? is .Some(block) {
+            content_block(mut state, block, index, true)?
+            index += 1
+        }
+        state.reply.stop_reason = doc.field("stop_reason")?.as_str()?
+    } else {
+        openai_event(mut state, doc, "message")?
+    }
+    if state.reply.stop_reason.is_empty() { fail Problem { message: "Missing finish reason in JSON response." } }
+    finish_reply(move state, provider)?
 }
 
 // Let the HTTP package handle SSE framing across arbitrary pipe boundaries.
@@ -227,12 +257,19 @@ priv fn ingest(mut state: StreamState, provider: Provider, chunk: [u8])
 
 priv fn finish_reply(move state: StreamState, provider: Provider) -> Reply fails { Problem } {
     if state.parser.has_data || !state.parser.line.is_empty() || state.reply.stop_reason.is_empty()
-        || (!state.done && (provider is .Anthropic || !state.reply.calls.is_empty())) {
-        fail Problem { message: "Incomplete SSE response. No tools from this response were run." }
+        || (!state.done && (messages_api(provider) || !state.reply.calls.is_empty())) {
+        fail Problem { message: "Incomplete SSE response. No tools from this response were run. For a JSON-only server use --no-stream." }
     }
     let reply = move state.reply
     if reply.stop_reason == "max_tokens" || reply.stop_reason == "length" {
         fail Problem { message: "The response hit its token limit. Try a smaller task." }
+    }
+    if reply.stop_reason == "content_filter" || reply.stop_reason == "refusal" {
+        fail Problem { message: "The provider declined this request. No tools were run." }
+    }
+    if reply.stop_reason != "stop" && reply.stop_reason != "tool_use"
+        && reply.stop_reason != "end_turn" && reply.stop_reason != "stop_sequence" {
+        fail Problem { message: "Unrecognized response finish reason. No tools were run." }
     }
     if provider is .Ollama && reply.stop_reason == "stop" && !reply.calls.is_empty() {
         reply.stop_reason = "tool_use"
@@ -242,7 +279,7 @@ priv fn finish_reply(move state: StreamState, provider: Provider) -> Reply fails
     }
     let ids: Vec<str> = []
     for call in mut reply.calls {
-        if provider is .Anthropic && !call.closed { fail Problem { message: "Unfinished tool block." } }
+        if messages_api(provider) && !call.closed { fail Problem { message: "Unfinished tool block." } }
         if call.id.is_empty() && provider is .Ollama { call.id = "call_${call.index}" }
         if call.name.is_empty() || call.id.is_empty() || ids.contains(call.id) {
             fail Problem { message: "Missing tool name or invalid call ID." }
@@ -263,13 +300,16 @@ priv fn curl_input(cfg: Config, body: str) -> str fails { Problem } {
     if cfg.key.contains("\n") || cfg.key.contains("\r") || visible(cfg.key, false) != cfg.key {
         fail Problem { message: "Invalid characters in API key." }
     }
-    let input = "header = \"Content-Type: application/json\"\nheader = \"Accept: text/event-stream\"\n"
-    if cfg.provider is .Anthropic {
+    let accept = if cfg.stream { "text/event-stream" } else { "application/json" }
+    let input = "header = \"Content-Type: application/json\"\nheader = \"Accept: $accept\"\n"
+    if messages_api(cfg.provider) {
         input.push("header = \"anthropic-version: 2023-06-01\"\n")
-        let header = quote("x-api-key: ${cfg.key}")
-        input.push("header = $header\n")
-    } else if !cfg.key.is_empty() {
-        let header = quote("Authorization: Bearer ${cfg.key}")
+    }
+    if !cfg.key.is_empty() && cfg.auth != "none" {
+        let field = if cfg.auth == "api-key" { "api-key:" }
+            else if cfg.auth == "x-api-key" || (cfg.auth.is_empty() && messages_api(cfg.provider)) { "x-api-key:" }
+            else { "Authorization: Bearer" }
+        let header = quote("$field ${cfg.key}")
         input.push("header = $header\n")
     }
     input.push("data-binary = ${quote(body)}\n")
@@ -283,7 +323,7 @@ priv fn exchange(mut child: std.sys.IoChild, cfg: Config, input: str)
     child.close_stdin()
     let state = StreamState { silent: cfg.summarizing, waiting: cfg.interactive }
     if state.waiting { output(wait_frame(0, state.silent))? }
-    read_stream(mut child, cfg.provider, mut state) catch {
+    read_stream(mut child, cfg, mut state) catch {
         err => {
             stop_waiting(mut state)?
             fail err
@@ -293,7 +333,7 @@ priv fn exchange(mut child: std.sys.IoChild, cfg: Config, input: str)
     state
 }
 
-priv fn read_stream(mut child: std.sys.IoChild, provider: Provider, mut state: StreamState)
+priv fn read_stream(mut child: std.sys.IoChild, cfg: Config, mut state: StreamState)
     needs { std.sys.Stdio } fails { std.sys.IoError, Problem, std.json.Bad } {
     let buf = std.bytes.Bytes.new()
     let total: u64 = 0
@@ -319,8 +359,22 @@ priv fn read_stream(mut child: std.sys.IoChild, provider: Provider, mut state: S
         if count == 0 { break }
         total += count
         if total > 16_777_216 { fail Problem { message: "Response exceeds 16 MiB." } }
-        ingest(mut state, provider, buf)?
+        if cfg.stream { ingest(mut state, cfg.provider, buf)? }
+        else { state.document.push_bytes(buf) }
     }
+}
+
+priv fn http_problem(cfg: Config, code: u64) -> Problem {
+    let name = provider_name(cfg.provider)
+    if code == 404 && cfg.provider is .Ollama {
+        return Problem { message: "HTTP 404. Check the Ollama URL and model '${cfg.model}'. Run ollama list, then use /model <name>." }
+    }
+    if code == 401 || code == 403 {
+        return Problem { message: "HTTP $code. Check your $name API key, authentication method and model access." }
+    }
+    if code == 429 { return Problem { message: "HTTP 429. Check the $name quota or wait before retrying." } }
+    if code == 404 { return Problem { message: "HTTP 404. Check the $name endpoint and model ID." } }
+    Problem { message: "HTTP $code. Check the $name URL, model and support for tool calls." }
 }
 
 priv fn curl_request(cfg: Config, history: Vec<str>) -> Reply
@@ -334,6 +388,10 @@ priv fn curl_request(cfg: Config, history: Vec<str>) -> Reply
         "--url", cfg.endpoint.clone(), "--config", "-"
     ]
     cmd.timeout_ns = 185_000_000_000
+    if cfg.local {
+        cmd.args.push("--noproxy")
+        cmd.args.push("*")
+    }
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
     let state = exchange(mut child, cfg, input) catch {
         err => {
@@ -343,14 +401,21 @@ priv fn curl_request(cfg: Config, history: Vec<str>) -> Reply
     }
     let out = std.sys.IoChild.close(move child)?
     let code = std.num.parse_u64(out.stderr.trim()) ?? 0
-    if code >= 300 && code <= 599 {
-        fail Problem { message: "HTTP $code. Check the provider, base URL, model and credentials." }
-    }
+    if code >= 300 && code <= 599 { fail http_problem(cfg, code) }
     if !(out.status is .Code(0)) {
+        if out.status is .Code(7) && cfg.provider is .Ollama && cfg.local {
+            fail Problem { message: "Cannot connect to local Ollama. Start Ollama or run ollama serve, then check ollama list." }
+        }
+        if out.status is .Code(28) { fail Problem { message: "Provider request timed out." } }
         if out.status is .Code(n) { fail Problem { message: "curl exited with code $n. Check the endpoint and network." } }
         fail Problem { message: "curl terminated unexpectedly." }
     }
     if code < 200 || code > 299 { fail Problem { message: "Missing HTTP success status." } }
+    if !cfg.stream {
+        let reply = json_reply(cfg.provider, std.text.from_utf8_lossy(state.document))?
+        if !cfg.summarizing && !reply.text.is_empty() { stream_text(reply.text)? }
+        return reply
+    }
     finish_reply(move state, cfg.provider)?
 }
 

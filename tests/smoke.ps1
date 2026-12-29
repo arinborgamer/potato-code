@@ -1,5 +1,5 @@
 #Requires -Version 7.2
-# Run the compiled client against a disposable, loopback-only SSE server.
+# Run the compiled client against disposable, loopback-only SSE and JSON servers.
 [CmdletBinding()]
 param([string]$Binary = (Join-Path $PSScriptRoot '..\potato-code.exe'))
 
@@ -40,6 +40,11 @@ function Start-Client([string[]]$Options, [string[]]$Lines, [bool]$WithKeys = $t
     $info.Environment['USERPROFILE'] = $profileDir
     $info.Environment['ANTHROPIC_API_KEY'] = if ($WithKeys) { 'fixture-claude' } else { '' }
     $info.Environment['OPENAI_API_KEY'] = if ($WithKeys) { 'fixture-openai' } else { '' }
+    foreach ($provider in 'nvidia','nim','groq','openrouter','custom') {
+        $info.Environment[$provider.ToUpperInvariant() + '_API_KEY'] = if ($WithKeys) { "fixture-$provider" } else { '' }
+    }
+    [void]$info.Environment.Remove('CUSTOM_BASE_URL')
+    [void]$info.Environment.Remove('CUSTOM_MODEL')
     $p = [Diagnostics.Process]::Start($info)
     try {
         foreach ($line in $Lines) { $p.StandardInput.WriteLine($line) }
@@ -179,22 +184,25 @@ function Complete-Response($Connection, [bool]$Claude, [bool]$Tools) {
 }
 
 function Confirm-Request($Request, [string]$Provider) {
-    $api = if ($Provider -eq 'anthropic') { 'messages' } else { 'chat/completions' }
+    $claude = $Provider -in 'anthropic','custom-anthropic'
+    $api = if ($claude) { 'messages' } else { 'chat/completions' }
     Confirm-Result ($Request.Headers.StartsWith("POST /v1/$api HTTP/")) "$Provider request path"
     Confirm-Result ($Request.Body.model -ceq 'fixture-model') 'model not forwarded'
     Confirm-Result ($Request.Body.stream -and $Request.Body.tools.Count -eq 7) 'expected streaming and seven schemas'
-    if ($Provider -eq 'anthropic') {
-        Confirm-Result ($Request.Headers -match '(?im)^x-api-key: fixture-claude\r?$') 'missing Anthropic auth'
+    $credentials = [regex]::Matches($Request.Headers, '(?im)^(authorization|api-key|x-api-key):')
+    $expected = if ($Provider -eq 'ollama') { 0 } else { 1 }
+    Confirm-Result ($credentials.Count -eq $expected) "$Provider unexpected credential header count"
+    if ($claude) {
+        $key = if ($Provider -eq 'anthropic') { 'fixture-claude' } else { 'fixture-custom' }
+        Confirm-Result ($Request.Headers -match "(?im)^x-api-key: $key\r?$") 'missing Messages API auth'
         Confirm-Result ($Request.Headers -match '(?im)^anthropic-version: 2023-06-01\r?$') 'missing API version'
-    } elseif ($Provider -eq 'openai') {
-        Confirm-Result ($Request.Headers -match '(?im)^authorization: Bearer fixture-openai\r?$') 'missing OpenAI auth'
-    } else {
-        Confirm-Result ($Request.Headers -notmatch '(?im)^(authorization|x-api-key):') 'credentials leaked to Ollama'
+    } elseif ($Provider -ne 'ollama') {
+        Confirm-Result ($Request.Headers -match "(?im)^authorization: Bearer fixture-$Provider\r?$") "$Provider incorrect bearer token"
     }
 }
 
 function Test-Conversation([string]$Provider, [bool]$Allow) {
-    $claude = $Provider -eq 'anthropic'
+    $claude = $Provider -in 'anthropic','custom-anthropic'
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $listener.Start()
     $url = 'http://127.0.0.1:' + $listener.LocalEndpoint.Port
@@ -203,7 +211,9 @@ function Test-Conversation([string]$Provider, [bool]$Allow) {
     [IO.File]::WriteAllText($note, $original, $utf8)
     $prompt = 'Check "test file.txt" and C:\demo\雪. $5'
     $answer = if ($Allow) { 'y' } else { 'n' }
-    $opts = @('--provider', $Provider, '--model', 'fixture-model', '--base-url', $url, '--color')
+    $id = if ($Provider -eq 'custom-anthropic') { 'custom' } else { $Provider }
+    $opts = @('--provider', $id, '--model', 'fixture-model', '--base-url', $url, '--color')
+    if ($Provider -eq 'custom-anthropic') { $opts += @('--api-format','anthropic') }
     $client = Start-Client $opts @($prompt, $answer, $answer, '/quit')
     $first = $null
     $second = $null
@@ -221,7 +231,7 @@ function Test-Conversation([string]$Provider, [bool]$Allow) {
         Send-Call $first $claude 0 ReadFile @{path='test file.txt';start_line=2;end_line=2}
         Send-Call $first $claude 1 Grep @{pattern='^alp[a-z]+$';path='.'}
         Send-Call $first $claude 2 EditFile @{path='test file.txt';old_str='alpha';new_str='bravo'}
-        $command = 'test -z "$OPENAI_API_KEY$ANTHROPIC_API_KEY" || exit 9; printf "hello\n"; printf "warning\n" >&2; exit 7'
+        $command = 'test -z "$OPENAI_API_KEY$ANTHROPIC_API_KEY$NVIDIA_API_KEY$NIM_API_KEY$GROQ_API_KEY$OPENROUTER_API_KEY$CUSTOM_API_KEY" || exit 9; printf "hello\n"; printf "warning\n" >&2; exit 7'
         Send-Call $first $claude 3 Bash @{command=$command}
         Complete-Response $first $claude $true
 
@@ -256,11 +266,81 @@ function Test-Conversation([string]$Provider, [bool]$Allow) {
         Confirm-Result ($r.Code -eq 0 -and $r.Text.Contains('fixture done')) "completion: $($r.ErrorText)"
         Confirm-Result ($r.Text.Contains("`e[2m") -and $r.Text.Contains("`e[31m") -and $r.Text.Contains("`e[32m")) 'ANSI styles'
         Confirm-Result (([regex]::Matches($r.Text,'\[y/n/always\]')).Count -eq 2) 'expected exactly two approvals'
-        Confirm-Result (($r.Text + $r.ErrorText) -notmatch 'fixture-(claude|openai)') 'key in output'
+        Confirm-Result (($r.Text + $r.ErrorText) -notmatch 'fixture-(claude|openai|custom|nvidia|nim|groq|openrouter)') 'key in output'
         Write-Host "PASS  $Provider  live streaming, JSON, four tools, approvals=$answer, final response"
     } finally {
         if ($first) { $first.Socket.Dispose() }
         if ($second) { $second.Socket.Dispose() }
+        $listener.Stop()
+        Stop-Client $client
+    }
+}
+
+function Send-Document($Connection, $Value) {
+    $body = ConvertTo-WireJson $Value
+    $size = $utf8.GetByteCount($body)
+    Send-Bytes $Connection.Stream "HTTP/1.1 200 OK`r`nContent-Type: application/json`r`nContent-Length: $size`r`nConnection: close`r`n`r`n$body"
+    $Connection.Socket.Dispose()
+}
+
+function Test-CustomJson([string]$Format) {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $url = "http://127.0.0.1:$($listener.LocalEndpoint.Port)/gateway/v9/reply"
+    $claude = $Format -eq 'anthropic'
+    $auth = if ($claude) { 'bearer' } else { 'api-key' }
+    $header = if ($claude) { 'authorization: Bearer' } else { 'api-key:' }
+    $opts = @('--provider','custom','--api-format',$Format,'--endpoint',$url,'--no-stream')
+    [IO.File]::WriteAllText($note, 'turnip', $utf8)
+    $client = Start-Client ($opts + @('--auth',$auth,'--model','fixture-model')) @('task','/compact file','/quit')
+    $req = $null
+    try {
+        foreach ($step in 'tool','answer','summary','resume') {
+            if ($step -eq 'resume') {
+                $r = Read-Result $client
+                Confirm-Result ($r.Code -eq 0 -and $r.Text.Contains('finished 雪') -and !$r.Text.Contains('private summary')) "JSON conversation $($r.ErrorText)"
+                Stop-Client $client
+                $client = Start-Client ($opts + @('--auth','none','--resume')) @('continue','/quit')
+            }
+            $req = Receive-Request $listener $client
+            Confirm-Result ($req.Headers.StartsWith('POST /gateway/v9/reply HTTP/')) 'exact endpoint modified'
+            Confirm-Result ($req.Headers -match '(?im)^accept: application/json\r?$' -and $req.Body.stream -eq $false) 'expected JSON mode'
+            Confirm-Result ($req.Body.model -ceq 'fixture-model') 'lost custom model'
+            if ($step -eq 'resume') {
+                Confirm-Result ($req.Headers -notmatch '(?im)^(authorization|api-key|x-api-key):') 'auth none leaked a key'
+                Confirm-Result ((ConvertTo-WireJson $req.Body.messages).Contains('private summary')) 'summary missing on resume'
+            } else {
+                Confirm-Result ($req.Headers -match "(?im)^$header fixture-custom\r?$") "$Format auth lost at $step"
+            }
+            if ($step -eq 'tool') {
+                if ($claude) {
+                    Send-Document $req @{content=@(@{type='tool_use';id='sample';name='ReadFile';input=@{path='test file.txt'}});stop_reason='tool_use'}
+                } else {
+                    $call = @{id='sample';type='function';function=@{name='ReadFile';arguments='{"path":"test file.txt"}'}}
+                    Send-Document $req @{choices=@(@{message=@{content=$null;tool_calls=@($call)};finish_reason='tool_calls'})}
+                }
+                continue
+            }
+            if ($step -eq 'answer') {
+                $last = $req.Body.messages[-1]
+                $value = if ($claude) { $last.content[0].content } else { $last.content }
+                Confirm-Result ($value.Contains('turnip')) 'tool result missing'
+            }
+            if ($step -eq 'summary') {
+                Confirm-Result ($req.Body.PSObject.Properties.Name -notcontains 'tools') 'summary advertised tools'
+            }
+            $answer = if ($step -eq 'summary') { 'private summary' } else { 'finished 雪' }
+            if ($claude) {
+                Send-Document $req @{content=@(@{type='text';text=$answer});stop_reason='end_turn'}
+            } else {
+                Send-Document $req @{choices=@(@{message=@{role='assistant';content=$answer};finish_reason='stop'})}
+            }
+        }
+        $r = Read-Result $client
+        Confirm-Result ($r.Code -eq 0 -and $r.Text.Contains('Resumed') -and $r.Text.Contains('finished 雪')) 'custom JSON resume'
+        Write-Host "PASS  custom $Format exact URL, alternate auth, JSON tool, compaction, keyless resume"
+    } finally {
+        if ($req) { $req.Socket.Dispose() }
         $listener.Stop()
         Stop-Client $client
     }
@@ -553,6 +633,13 @@ try {
     Test-Invocation @('--provider','invalid') 2 'Choose --provider'
     Test-Invocation @('--provider','openai') 2 'OPENAI_API_KEY'
     Test-Invocation @('--provider','anthropic') 2 'ANTHROPIC_API_KEY'
+    Test-Invocation @('--provider','nim') 2 'NVIDIA_API_KEY'
+    Test-Invocation @('--provider','groq','--model','test') 2 'GROQ_API_KEY'
+    Test-Invocation @('--provider','openrouter','--model','test') 2 'OPENROUTER_API_KEY'
+    Test-Invocation @('--provider','custom') 2 'CUSTOM_BASE_URL'
+    Test-Invocation @('--provider','custom','--endpoint','http://localhost:8000/v2/generate') 2 '--model'
+    Test-Invocation @('--provider','custom','--model','a','--base-url','http://untrusted.local') 2 'Use HTTPS'
+    Test-Invocation @('--provider','ollama') 0 'NVIDIA_API_KEY' @('/providers','/quit')
     Test-Invocation @('--provider','ollama','--context-window','512') 2 'Choose --context-window'
     Test-Invocation @('--provider','ollama','--resume','--session','x') 2 'either --resume'
     Test-Invocation @('--provider','ollama','--session','missing') 2 'No matching session'
@@ -561,6 +648,13 @@ try {
     Test-Conversation anthropic $true
     Test-Conversation openai $true
     Test-Conversation ollama $true
+    Test-Conversation nvidia $true
+    Test-Conversation groq $true
+    Test-Conversation openrouter $true
+    Test-Conversation custom $true
+    Test-Conversation custom-anthropic $true
+    Test-CustomJson openai
+    Test-CustomJson anthropic
     Test-Conversation anthropic $false
     Test-BrokenResponse '401'
     Test-BrokenResponse 'truncated stream'

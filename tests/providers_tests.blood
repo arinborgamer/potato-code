@@ -1,0 +1,113 @@
+namespace potato_code
+
+test "Provider presets isolate keys and normalize the NIM aliases" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("OPENAI_API_KEY", "not-for-other-hosts")
+        for id in ["nvidia", "groq", "openrouter"] {
+            let opts = cli.parse<Options>(["--provider", id.clone(), "--model", "chosen"])?
+            assert (try configure(opts)).is_err()
+        }
+        std.sys.Env.Test.set("NVIDIA_API_KEY", "nim-only")
+        std.sys.Env.Test.set("GROQ_API_KEY", "groq-only")
+        std.sys.Env.Test.set("OPENROUTER_API_KEY", "router-only")
+        for id in ["nim", "nvidia", "nvidia-nim"] {
+            let cfg = configure(cli.parse<Options>(["--provider", id.clone()])?)?
+            assert provider_name(cfg.provider) == "nvidia"
+            assert cfg.endpoint == "https://integrate.api.nvidia.com/v1/chat/completions"
+            assert cfg.key == "nim-only" && !cfg.model.is_empty()
+        }
+        let g = configure(cli.parse<Options>(["--provider", "groq", "--model", "test"])?)?
+        assert g.endpoint == "https://api.groq.com/openai/v1/chat/completions" && g.key == "groq-only"
+        let r = configure(cli.parse<Options>(["--provider", "openrouter", "--model", "vendor/model"])?)?
+        assert r.endpoint == "https://openrouter.ai/api/v1/chat/completions" && r.key == "router-only"
+    }
+}
+
+test "Custom servers have independent model, URL, authentication and session scope" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("OPENAI_API_KEY", "unrelated")
+        std.sys.Env.Test.set("ANTHROPIC_API_KEY", "unrelated")
+        let opts = cli.parse<Options>(["--provider", "custom"])?
+        assert (try configure(opts)).is_err()
+        std.sys.Env.Test.set("CUSTOM_BASE_URL", "http://localhost:8000/v1/")
+        assert (try configure(opts)).is_err()
+        std.sys.Env.Test.set("CUSTOM_MODEL", "test")
+        let cfg = configure(opts)?
+        assert cfg.key.is_empty() && cfg.endpoint == "http://localhost:8000/v1/chat/completions"
+        assert !curl_input(cfg, "{}")?.contains("Authorization")
+        std.sys.Env.Test.set("CUSTOM_API_KEY", "custom-only")
+        let messages = configure(cli.parse<Options>(["--provider", "custom", "--api-format", "anthropic",
+            "--model", "override", "--endpoint", "https://api.example.org/private/complete"])?)?
+        assert messages.model == "override" && messages.endpoint == "https://api.example.org/private/complete"
+        assert provider_name(cfg.provider) != provider_name(messages.provider)
+        let request = curl_input(messages, request_body(messages, [user_message("hello")]))?
+        assert request.contains("x-api-key: custom-only") && request.contains("anthropic-version")
+        assert !request.contains("unrelated") && request.contains("input_schema")
+        let other = configure(cli.parse<Options>(["--provider", "custom", "--auth", "api-key"])?)?
+        assert curl_input(other, "{}")?.contains("api-key: custom-only")
+        let none = configure(cli.parse<Options>(["--provider", "custom", "--auth", "none"])?)?
+        assert none.key.is_empty()
+    }
+}
+
+test "Malformed custom endpoints and conflicting flags fail before requests" {
+    provide { std.sys.Env.Test } {
+        for line in ["--endpoint http://example.net/chat", "--endpoint https://key@host.example/serve",
+            "--endpoint https://host.example/serve?token=value", "--base-url https://example.test --endpoint https://example.test/v2",
+            "--api-format unsupported", "--auth weird", "--endpoint ftp://localhost"] {
+            let args = "--provider custom --model example $line".split(" ")
+            let opts = cli.parse<Options>(args)?
+            assert (try configure(opts)).is_err()
+        }
+        let opts = cli.parse<Options>(["--provider", "ollama", "--auth", "bearer"])?
+        assert (try configure(opts)).is_err()
+    }
+}
+
+test "JSON mode validates both wire formats and preserves complete tool calls" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        let cfg = configure(cli.parse<Options>(["--provider", "custom", "--model", "a", "--no-stream",
+            "--endpoint", "http://localhost:8800/gateway/submit/"])?)?
+        assert cfg.endpoint == "http://localhost:8800/gateway/submit/" && !cfg.stream
+        assert curl_input(cfg, "{}")?.contains("Accept: application/json")
+        assert !one_object(request_body(cfg, [user_message("hey")]))?.field("stream")?.as_bool()?
+        let chat = r#"{"choices":[{"message":{"content":null,"tool_calls":[{"id":"a","type":"function","function":{"name":"ReadFile","arguments":"{\"path\":\"tea\"}"}}]},"finish_reason":"tool_calls"}]}"#
+        let messages = r#"{"content":[{"type":"text","text":"東京"},{"type":"tool_use","id":"a","name":"ReadFile","input":{"path":"tea"}}],"stop_reason":"tool_use"}"#
+        let a = json_reply(.Custom, chat)?
+        let b = json_reply(.CustomMessages, messages)?
+        assert a.calls.len() == 1 && b.calls.len() == 1 && b.text == "東京"
+        assert a.calls[0].id == "a" && b.calls[0].id == "a"
+        assert a.calls[0].args == b.calls[0].args && a.calls[0].args == r#"{"path":"tea"}"#
+        assert a.stop_reason == "tool_use" && b.stop_reason == "tool_use"
+        assert std.sys.Stdio.Capture.stdout_text()?.is_empty()
+    }
+}
+
+test "Custom headers and legacy NIM credentials are explicit" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("NIM_API_KEY", "local-nim")
+        let n = configure(cli.parse<Options>(["--provider", "NIM"])?)?
+        assert curl_input(n, "{}")?.contains("Authorization: Bearer local-nim")
+        std.sys.Env.Test.set("CUSTOM_BASE_URL", "https://my.example/prefix/chat/completions/")
+        std.sys.Env.Test.set("CUSTOM_API_KEY", "token")
+        let x = configure(cli.parse<Options>(["--provider", "custom", "--model", "test", "--auth", "x-api-key"])?)?
+        assert x.endpoint == "https://my.example/prefix/chat/completions"
+        let body = curl_input(x, "{}")?
+        assert body.contains("x-api-key: token") && !body.contains("anthropic-version") && !body.contains("Bearer")
+        let r = configure(cli.parse<Options>(["--provider", "custom", "--resume"])?)?
+        assert r.model.is_empty() && r.endpoint == x.endpoint
+    }
+}
+
+test "Filtered and unknown finish reasons never count as a completed answer" {
+    provide { std.sys.Stdio.Null } {
+        for reason in ["content_filter", "refusal", "error", "unexpected"] {
+            let wire = sse("{\"choices\":[{\"delta\":{\"content\":\"partial\"},\"finish_reason\":\"$reason\"}]}")
+            wire.push(sse("[DONE]"))
+            assert refused_stream(.Nvidia, wire)
+        }
+        assert http_problem(demo_config(.Ollama), 404).message.contains("ollama list")
+        assert http_problem(demo_config(.Nvidia), 401).message.contains("nvidia")
+        assert http_problem(demo_config(.Custom), 429).message.contains("quota")
+    }
+}

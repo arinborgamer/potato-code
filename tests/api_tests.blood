@@ -129,7 +129,7 @@ test "Partial errors malformed payloads and inconsistent finish states cannot yi
 }
 
 test "All providers encode prompts models and the full set of structured tools" {
-    let providers: Vec<Provider> = [.Anthropic, .OpenAI, .Ollama]
+    let providers: Vec<Provider> = [.Anthropic, .OpenAI, .Ollama, .Nvidia, .Groq, .OpenRouter, .Custom, .CustomMessages]
     let prompt = "line\n\"quoted\" \\ $5 🥔"
     for provider in providers {
         let cfg = demo_config(provider)
@@ -138,12 +138,12 @@ test "All providers encode prompts models and the full set of structured tools" 
         let doc = one_object(body)?
         assert doc.field("model")?.as_str()? == "embedded\"quote"
         assert doc.field("stream")?.as_bool()?
-        let last: u64 = if provider is .Anthropic { 0 } else { 1 }
+        let last: u64 = if provider is .Anthropic || provider is .CustomMessages { 0 } else { 1 }
         assert doc.field("messages")?.index(last)?.field("content")?.as_str()? == prompt
         let list = doc.field("tools")?
         let names: Vec<str> = []
         while list.next_elem()? is .Some(tool) {
-            if provider is .Anthropic {
+            if provider is .Anthropic || provider is .CustomMessages {
                 names.push(tool.field("name")?.as_str()?)
                 assert tool.field("input_schema")?.field("type")?.as_str()? == "object"
             } else {

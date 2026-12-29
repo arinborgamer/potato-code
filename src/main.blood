@@ -1,14 +1,22 @@
 namespace potato_code
 
 @derive(cli.Command)
-@cli.Command(name: "potato-code", version: "0.3.0", about: "Potato Code — a streaming coding assistant for the current directory.", after_help: "Use /help, /sessions, /context, /skills or /quit at the prompt.\nEditFile, Bash, SaveMemory and MCP ask for approval. Sessions are saved locally.\nSet ANTHROPIC_API_KEY or OPENAI_API_KEY for cloud providers. Ollama runs locally.")
+@cli.Command(name: "potato-code", version: "0.3.0", about: "Potato Code — a coding assistant for the current directory.", after_help: "Use /help or /providers at the prompt. EditFile, Bash, SaveMemory and MCP ask for approval.\nKeys: ANTHROPIC_API_KEY, OPENAI_API_KEY, NVIDIA_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY or CUSTOM_API_KEY.\nLocal Ollama requires no key. Custom servers can also use CUSTOM_BASE_URL and CUSTOM_MODEL.")
 pub struct Options {
-    @cli.Command(help: "anthropic, openai or ollama", default: "anthropic")
+    @cli.Command(help: "anthropic, openai, ollama, nvidia (nim), groq, openrouter or custom", default: "anthropic")
     provider: str
     @cli.Command(help: "Provider model ID")
     model: Option<str>
     @cli.Command(long: "base-url", help: "API root or versioned base URL")
     base_url: Option<str>
+    @cli.Command(help: "Custom API exact URL, including the full path")
+    endpoint: Option<str>
+    @cli.Command(long: "api-format", help: "Custom API protocol: openai (default) or anthropic")
+    api_format: Option<str>
+    @cli.Command(help: "Custom API authentication: bearer, x-api-key, api-key or none")
+    auth: Option<str>
+    @cli.Command(long: "no-stream", help: "Request a single JSON response instead of an event stream")
+    no_stream: bool
     @cli.Command(help: "Resume the latest session for this repository and provider endpoint")
     resume: bool
     @cli.Command(help: "Resume a saved session by ID (see /sessions)")
@@ -19,59 +27,6 @@ pub struct Options {
     no_color: bool
     @cli.Command(help: "Force ANSI styling even when output is redirected")
     color: bool
-}
-
-priv fn defaults(provider: Provider) -> (str, str) {
-    match provider {
-        .Anthropic => ("https://api.anthropic.com", "claude-sonnet-4-6")
-        .OpenAI => ("https://api.openai.com", "gpt-4.1-mini")
-        .Ollama => ("http://127.0.0.1:11434", "llama3.2")
-    }
-}
-
-priv fn configure(opts: Options) -> Config needs { std.sys.Env } fails { Problem } {
-    let provider: Provider = match opts.provider {
-        "anthropic" => .Anthropic
-        "openai" => .OpenAI
-        "ollama" => .Ollama
-        _ => fail Problem { message: "Choose --provider anthropic, openai or ollama." }
-    }
-    let preset = defaults(provider)
-    let model = (opts.model ?? preset.1).clone()
-    let base = opts.base_url ?? preset.0.clone()
-    if model.trim().is_empty() || model.len() > 512 || visible(model, false) != model {
-        fail Problem { message: "Invalid --model." }
-    }
-    if !(base.starts_with("http://") || base.starts_with("https://")) || base.contains("\\")
-        || base.contains("@") || visible(base, false) != base {
-        fail Problem { message: "Invalid --base-url. Supply an HTTP(S) API root without credentials." }
-    }
-    let url = std.url.parse(base) catch {
-        std.Malformed { .. } => fail Problem { message: "Invalid --base-url." }
-    }
-    let local = url.host == "127.0.0.1" || url.host == "[::1]" || url.host == "localhost"
-    if (!local && url.scheme != "https") || !url.userinfo.is_empty() || url.query.is_some()
-        || url.fragment.is_some() || url.host.is_empty() {
-        fail Problem { message: "Use HTTPS or loopback HTTP, without credentials, query or fragment." }
-    }
-    let key = ""
-    if !(provider is .Ollama) {
-        let name = if provider is .Anthropic { "ANTHROPIC_API_KEY" } else { "OPENAI_API_KEY" }
-        key = std.sys.Env.var(name) ?? ""
-        if key.trim().is_empty() && !(local && provider is .OpenAI) {
-            fail Problem { message: "Set $name or select --provider ollama." }
-        }
-    }
-    let suffix = if provider is .Anthropic { "/messages" } else { "/chat/completions" }
-    let end = url.text.len()
-    while end > 0 && url.text.byte(end - 1) == '/' { end -= 1 }
-    let endpoint = url.text[..end].clone()
-    if !endpoint.ends_with(suffix) {
-        if url.path == "/" { endpoint.push("/v1") }
-        endpoint.push(suffix)
-    }
-    let window = window_for(opts, provider, model)?
-    Config { provider, model, endpoint, key, window }
 }
 
 priv fn window_for(opts: Options, provider: Provider, model: str) -> u64 fails { Problem } {
@@ -120,6 +75,13 @@ priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Ve
         }
         output("/skills lists available skills. /<skill-name> [request] loads one for the next turn.\n")?
         output("/mcp lists approved servers and tools. MCP calls ask for separate approval.\n")?
+        output("/providers lists provider names and setup options.\n")?
+    } else if name == "/providers" {
+        output("Start with --provider <name> and optionally --model <id>.\n")?
+        output("ollama       local tool-capable model, no key\nanthropic    ANTHROPIC_API_KEY\nopenai       OPENAI_API_KEY\n")?
+        output("nvidia       NVIDIA_API_KEY or NIM_API_KEY\ngroq         GROQ_API_KEY and --model\nopenrouter   OPENROUTER_API_KEY and --model\n")?
+        output("custom       --model and --base-url or --endpoint, optional CUSTOM_API_KEY\n")?
+        output("             --api-format openai|anthropic, --auth bearer|x-api-key|api-key|none\n")?
     } else if name == "/mcp" {
         output(mcp_catalog(ui.mcp))?
     } else if name == "/skills" {

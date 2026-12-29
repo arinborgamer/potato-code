@@ -106,6 +106,26 @@ test "Provider failures leave prior complete messages intact" {
     }
 }
 
+priv layer LlmClient.Empty: LlmClient {
+    fn complete(cfg: Config, _history: Vec<str>) -> Reply fails { Problem } {
+        if cfg.model == "missing-calls" { return Reply { stop_reason: "tool_use" } }
+        Reply { stop_reason: "stop", text: "  " }
+    }
+}
+
+test "Invalid empty replies cannot leak an unanswered prompt into the next turn" {
+    provide { OfflineTools, LlmClient.Empty } {
+        let ui = console()
+        let history: Vec<str> = [user_message("keep")]
+        let cfg = demo_config(.OpenAI)
+        for model in ["blank", "missing-calls"] {
+            cfg.model = model.clone()
+            assert (try turn(mut ui, mut cfg, mut history, "remove this")).is_err()
+            assert history.len() == 1 && history[0] == user_message("keep")
+        }
+    }
+}
+
 test "A runaway model cannot exceed the per-turn round budget" {
     provide { OfflineTools, LlmClient.Repeats } {
         let ui = console()

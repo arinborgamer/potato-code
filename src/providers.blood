@@ -1,0 +1,136 @@
+namespace potato_code
+
+// A provider is also a session boundary. Two hosts or two wire formats
+// must never silently reuse each other's conversation history.
+@derive(Copy, Eq)
+priv enum Provider { Anthropic, OpenAI, Ollama, Nvidia, Groq, OpenRouter, Custom, CustomMessages }
+
+priv fn messages_api(provider: Provider) -> bool {
+    provider is .Anthropic || provider is .CustomMessages
+}
+
+priv fn provider_name(provider: Provider) -> str {
+    match provider {
+        .Anthropic => "anthropic"
+        .OpenAI => "openai"
+        .Ollama => "ollama"
+        .Nvidia => "nvidia"
+        .Groq => "groq"
+        .OpenRouter => "openrouter"
+        .Custom => "custom"
+        .CustomMessages => "custom-anthropic"
+    }
+}
+
+priv fn provider_for(opts: Options) -> Provider fails { Problem } {
+    let id = opts.provider.ascii_lower_str()
+    if id != "custom" && (opts.api_format.is_some() || opts.auth.is_some() || opts.endpoint.is_some()) {
+        fail Problem { message: "Use --provider custom with --api-format, --auth or --endpoint." }
+    }
+    match id {
+        "anthropic" => .Anthropic
+        "openai" => .OpenAI
+        "ollama" => .Ollama
+        "nvidia" => .Nvidia
+        "nim" => .Nvidia
+        "nvidia-nim" => .Nvidia
+        "groq" => .Groq
+        "openrouter" => .OpenRouter
+        "custom" => {
+            let format = opts.api_format ?? "openai"
+            if format == "anthropic" { return .CustomMessages }
+            if format != "openai" { fail Problem { message: "Use --api-format openai or anthropic." } }
+            .Custom
+        }
+        _ => fail Problem { message: "Choose --provider anthropic, openai, ollama, nvidia, groq, openrouter or custom." }
+    }
+}
+
+priv struct Preset {
+    base: str
+    model: str = ""
+    key_name: str = ""
+}
+
+priv fn preset_for(provider: Provider) -> Preset needs { std.sys.Env } {
+    match provider {
+        .Anthropic => Preset { base: "https://api.anthropic.com", model: "claude-sonnet-4-6", key_name: "ANTHROPIC_API_KEY" }
+        .OpenAI => Preset { base: "https://api.openai.com", model: "gpt-4.1-mini", key_name: "OPENAI_API_KEY" }
+        .Ollama => Preset { base: "http://127.0.0.1:11434", model: "llama3.2" }
+        .Nvidia => Preset { base: "https://integrate.api.nvidia.com/v1", model: "qwen/qwen4-35b-a3b", key_name: "NVIDIA_API_KEY" }
+        .Groq => Preset { base: "https://api.groq.com/openai/v1", key_name: "GROQ_API_KEY" }
+        .OpenRouter => Preset { base: "https://openrouter.ai/api/v1", key_name: "OPENROUTER_API_KEY" }
+        _ => Preset { base: std.sys.Env.var("CUSTOM_BASE_URL") ?? "", model: std.sys.Env.var("CUSTOM_MODEL") ?? "", key_name: "CUSTOM_API_KEY" }
+    }
+}
+
+priv fn endpoint_for(base: str, provider: Provider, exact: bool) -> (str, bool) fails { Problem } {
+    if base.is_empty() {
+        fail Problem { message: "Supply --base-url, --endpoint or CUSTOM_BASE_URL for a custom API." }
+    }
+    if !(base.starts_with("http://") || base.starts_with("https://")) || base.contains("\\")
+        || base.contains("@") || base.contains(" ") || visible(base, false) != base {
+        fail Problem { message: "Invalid API URL. Supply an HTTP(S) URL without credentials." }
+    }
+    let url = std.url.parse(base) catch {
+        std.Malformed { .. } => fail Problem { message: "Invalid API URL." }
+    }
+    let host = url.host.ascii_lower_str()
+    let local = host == "127.0.0.1" || host == "[::1]" || host == "localhost"
+    if (!local && url.scheme != "https") || !url.userinfo.is_empty() || url.query.is_some()
+        || url.fragment.is_some() || host.is_empty() {
+        fail Problem { message: "Use HTTPS or loopback HTTP, without credentials, query or fragment." }
+    }
+    if exact { return (base.clone(), local) }
+    let suffix = if messages_api(provider) { "/messages" } else { "/chat/completions" }
+    let end = url.text.len()
+    while end > 0 && url.text.byte(end - 1) == '/' { end -= 1 }
+    let endpoint = url.text[..end].clone()
+    if !endpoint.ends_with(suffix) {
+        if url.path == "/" || url.path.is_empty() { endpoint.push("/v1") }
+        endpoint.push(suffix)
+    }
+    (endpoint, local)
+}
+
+priv fn key_for(provider: Provider, name: str, local: bool, auth: str) -> str needs { std.sys.Env } fails { Problem } {
+    if name.is_empty() || auth == "none" { return "" }
+    let key = std.sys.Env.var(name) ?? ""
+    if provider is .Nvidia && key.trim().is_empty() { key = std.sys.Env.var("NIM_API_KEY") ?? "" }
+    if key.trim().is_empty() {
+        if provider is .Custom || provider is .CustomMessages || (local && (provider is .OpenAI || provider is .Nvidia)) {
+            return ""
+        }
+        fail Problem { message: "Set $name or select --provider ollama." }
+    }
+    if visible(key, false) != key || key.contains("\r") || key.contains("\n") {
+        fail Problem { message: "Invalid characters in $name." }
+    }
+    key.trim().clone()
+}
+
+priv fn configure(opts: Options) -> Config needs { std.sys.Env } fails { Problem } {
+    let provider = provider_for(opts)?
+    let preset = preset_for(provider)
+    if opts.endpoint.is_some() && opts.base_url.is_some() {
+        fail Problem { message: "Use either --base-url or --endpoint." }
+    }
+    let base = opts.endpoint ?? (opts.base_url ?? preset.base.clone())
+    let target = endpoint_for(base, provider, opts.endpoint.is_some())?
+    let auth = opts.auth ?? (if messages_api(provider) { "x-api-key" } else { "bearer" })
+    if auth != "bearer" && auth != "x-api-key" && auth != "api-key" && auth != "none" {
+        fail Problem { message: "Use --auth bearer, x-api-key, api-key or none." }
+    }
+    let model = (opts.model ?? preset.model.clone()).clone()
+    // On resume start_chat restores the saved model before making a request.
+    if model.trim().is_empty() && (opts.model.is_some() || !(opts.resume || opts.session.is_some())) {
+        fail Problem { message: "Supply --model <model-id> for this provider." }
+    }
+    if model.len() > 512 || visible(model, false) != model || model != model.trim() {
+        fail Problem { message: "Invalid --model." }
+    }
+    let key = key_for(provider, preset.key_name, target.1, auth)?
+    let window = window_for(opts, provider, model)?
+    Config { provider, model, endpoint: target.0.clone(), key, auth: auth.clone(), window,
+        stream: !opts.no_stream, local: target.1 }
+}

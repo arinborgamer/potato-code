@@ -9,7 +9,8 @@ $ErrorActionPreference = 'Stop'
 $encoding = [Text.UTF8Encoding]::new($false, $true)
 [Console]::InputEncoding = $encoding
 [Console]::OutputEncoding = $encoding
-if ($env:ANTHROPIC_API_KEY -or $env:OPENAI_API_KEY) { throw 'Leaked provider credentials' }
+if ($env:ANTHROPIC_API_KEY -or $env:OPENAI_API_KEY -or $env:NVIDIA_API_KEY -or $env:NIM_API_KEY -or
+    $env:GROQ_API_KEY -or $env:OPENROUTER_API_KEY -or $env:CUSTOM_API_KEY) { throw 'Leaked provider credentials' }
 $state = 'new'
 function Send-Frame($Frame) {
     $wire = ConvertTo-Json -Compress -Depth 20 -InputObject $Frame

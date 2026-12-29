@@ -10,13 +10,13 @@ priv fn assistant_message(provider: Provider, reply: Reply) -> str {
     let text = quote(reply.text)
     if reply.calls.is_empty() { return "{\"role\":\"assistant\",\"content\":$text}" }
     let parts: Vec<str> = []
-    if provider is .Anthropic && !reply.text.is_empty() {
+    if messages_api(provider) && !reply.text.is_empty() {
         parts.push("{\"type\":\"text\",\"text\":$text}")
     }
     for call in reply.calls {
         let id = quote(call.id)
         let name = quote(call.name)
-        if provider is .Anthropic {
+        if messages_api(provider) {
             // finish_reply validated a single complete object before any call ran.
             parts.push("{\"type\":\"tool_use\",\"id\":$id,\"name\":$name,\"input\":${call.args}}")
         } else {
@@ -25,14 +25,14 @@ priv fn assistant_message(provider: Provider, reply: Reply) -> str {
         }
     }
     let array = std.text.join(parts, ",")
-    if provider is .Anthropic { return "{\"role\":\"assistant\",\"content\":[$array]}" }
+    if messages_api(provider) { return "{\"role\":\"assistant\",\"content\":[$array]}" }
     "{\"role\":\"assistant\",\"content\":$text,\"tool_calls\":[$array]}"
 }
 
 priv fn tool_message(provider: Provider, id: str, result: ToolResult) -> str {
     let ref_id = quote(id)
     let text = quote(result.text)
-    if provider is .Anthropic {
+    if messages_api(provider) {
         return "{\"type\":\"tool_result\",\"tool_use_id\":$ref_id,\"content\":$text,\"is_error\":${result.failed}}"
     }
     let content = if result.failed { quote("Error: ${result.text}") } else { text }
@@ -59,10 +59,10 @@ priv fn respond(mut ui: Console, cfg: Config, mut history: Vec<str>, calls: Vec<
             else if ui.rich && call.name == "Bash" { visible(result.text.trim(), false) }
             else { "${result.text.len()} bytes returned" }
         tool_status(ui, result.failed, summary)?
-        if provider is .Anthropic { results.push(move message) }
+        if messages_api(provider) { results.push(move message) }
         else { history.push(move message) }
     }
-    if provider is .Anthropic {
+    if messages_api(provider) {
         let array = std.text.join(results, ",")
         history.push("{\"role\":\"user\",\"content\":[$array]}")
     }
@@ -76,7 +76,13 @@ priv fn turn(mut ui: Console, mut cfg: Config, mut history: Vec<str>, prompt: st
         let revision = ui.session.revision
         let reply = try {
             auto_compact(mut ui, mut cfg, mut history)?
-            LlmClient.complete(cfg, history)?
+            let answer = LlmClient.complete(cfg, history)?
+            if answer.stop_reason == "tool_use" {
+                if answer.calls.is_empty() { fail Problem { message: "Provider requested tools without arguments." } }
+            } else if answer.text.trim().is_empty() {
+                fail Problem { message: "The provider returned no answer." }
+            }
+            answer
         } catch {
             err => {
                 // Discard an unanswered prompt, but preserve results of completed actions.
@@ -91,13 +97,11 @@ priv fn turn(mut ui: Console, mut cfg: Config, mut history: Vec<str>, prompt: st
         }
         if !reply.text.is_empty() && !reply.text.ends_with("\n") { output("\n")? }
         if reply.stop_reason != "tool_use" {
-            if reply.text.is_empty() { fail Problem { message: "The provider returned no answer." } }
             history.push(assistant_message(cfg.provider, reply))
             checkpoint(ui.project, mut ui.session, cfg, history)?
             return
         }
         if rounds == MAX_ROUNDS { break }
-        if reply.calls.is_empty() { fail Problem { message: "Provider requested tools without arguments." } }
         history.push(assistant_message(cfg.provider, reply))
         respond(mut ui, cfg, mut history, reply.calls)?
         checkpoint(ui.project, mut ui.session, cfg, history)?
