@@ -85,7 +85,7 @@ function Receive-Request($Listener, $Client) {
     $accept = $Listener.AcceptTcpClientAsync()
     $watch = [Diagnostics.Stopwatch]::StartNew()
     while (!$accept.Wait(50)) {
-        if ($Client.HasExited) {
+        if ($null -ne $Client -and $Client.HasExited) {
             $r = Read-Result $Client
             throw "CLI exited before request ($($r.Code)): $($r.ErrorText) $($r.Text)"
         }
@@ -355,6 +355,27 @@ function Confirm-Unload($Listener, $Client, [string]$Model) {
         Confirm-Result ($req.Body.PSObject.Properties.Name -notcontains 'prompt') 'unexpected generation during unload'
         Send-Document $req @{done=$true;done_reason='unload';model=$Model}
     } finally { $req.Socket.Dispose() }
+}
+
+function Test-TerminalLoss {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $url = 'http://127.0.0.1:' + $listener.LocalEndpoint.Port
+    $client = Start-Client @('--provider','ollama','--base-url',$url,'--model','tiny:1') @('in flight')
+    try {
+        $req = Receive-Request $listener $client
+        try {
+            Confirm-Result ($req.Headers.StartsWith('POST /v1/chat/completions HTTP/')) 'premature unload'
+            # No exit handlers run. Windows must release the detached helper's stdin.
+            $client.Kill()
+            $client.WaitForExit()
+            Confirm-Unload $listener $null 'tiny:1'
+            Write-Host 'PASS  abrupt Windows client loss releases the in-flight Ollama model'
+        } finally { $req.Socket.Dispose() }
+    } finally {
+        $listener.Stop()
+        Stop-Client $client
+    }
 }
 
 function Test-Stop {
@@ -732,6 +753,7 @@ try {
     Test-CustomJson anthropic
     Test-ChatOnly
     Test-Stop
+    if ($IsWindows) { Test-TerminalLoss }
     Test-Conversation anthropic $false
     Test-BrokenResponse '401'
     Test-BrokenResponse '404'

@@ -170,7 +170,7 @@ priv fn next_prompt(mut ui: Console, cfg: Config, history: Vec<str>, tty: bool) 
 
 priv fn repl(opts: Options) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Random, LlmClient, Shell, GitInfo,
-        McpClient, PanelInput, LocalModels, std.os.Libc } fails { Problem } {
+        McpClient, PanelInput, LocalModels, std.sys.Process, std.os.Libc } fails { Problem } {
     let cfg = configure(opts)?
     defer { release_models(cfg) }
     let tty = std.sys.Stdio.is_tty(0)
@@ -206,26 +206,73 @@ priv fn repl(opts: Options) -> u8
     } else {
         output("Chat only. Model tools and MCP are disabled.\n")?
     }
-    loop {
-        let .Some(line) = next_prompt(mut ui, cfg, history, tty)? else { break }
-        cfg.interactive = ui.rich
-        let prompt = line.trim()
-        if prompt.is_empty() { continue }
+    let line = next_prompt(mut ui, cfg, history, tty)?
+    while line is .Some(raw) {
+        let prompt = raw.trim()
         if prompt == "/quit" || prompt == "/exit" { break }
-        try {
-            if prompt.starts_with("/") {
-                command(opts, mut ui, mut cfg, mut history, prompt)?
-            } else {
-                turn(mut ui, mut cfg, mut history, prompt)?
+        let confirmed = false
+        if std.os.target() is .Windows && !unload_url(cfg).is_empty() && !cfg.model.is_empty()
+            && starts_request(prompt, ui, history) {
+            let child = watch_model(cfg) catch {
+                _ => {
+                    std.sys.Stdio.eprintln("Terminal close cleanup unavailable. Use /stop before closing.")
+                    if !dispatch(opts, mut ui, mut cfg, mut history, prompt, tty) { return 1 }
+                    line = next_prompt(mut ui, cfg, history, tty)?
+                    continue
+                }
             }
-        } catch {
-            Problem { message } => {
-                std.sys.Stdio.eprintln("\nPotato Code: $message")
-                if !tty { return 1 }
+            defer { confirmed = finish_watch(move child, mut cfg) }
+            loop {
+                let .Some(current) = line else { break }
+                let text = current.trim()
+                if ends_watch(text) { break }
+                if !dispatch(opts, mut ui, mut cfg, mut history, text, tty) { return 1 }
+                line = next_prompt(mut ui, cfg, history, tty)?
+            }
+        } else {
+            if !dispatch(opts, mut ui, mut cfg, mut history, prompt, tty) { return 1 }
+            line = next_prompt(mut ui, cfg, history, tty)?
+        }
+        if line is .Some(next) {
+            if confirmed && next.trim() == "/stop" {
+                output("Unloaded ${cfg.model}. Your next prompt will reload it.\n")?
+                line = next_prompt(mut ui, cfg, history, tty)?
             }
         }
     }
     0
+}
+
+priv fn starts_request(prompt: str, ui: Console, history: Vec<str>) -> bool {
+    if prompt.is_empty() { return false }
+    if !prompt.starts_with("/") { return true }
+    let name = prompt[..prompt.find(" ") ?? prompt.len()]
+    if name == "/compact" { return !history.is_empty() }
+    !ends_watch(prompt) && name.len() > 1 && skill_index(ui.skills, name[1..]).is_some()
+}
+
+priv fn ends_watch(prompt: str) -> bool {
+    prompt == "/quit" || prompt == "/exit" || prompt == "/stop" || prompt.starts_with("/model ")
+        || prompt == "/resume" || prompt.starts_with("/resume ")
+}
+
+priv fn dispatch(opts: Options, mut ui: Console, mut cfg: Config, mut history: Vec<str>, prompt: str, tty: bool) -> bool
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, LlmClient, Shell, McpClient, PanelInput, LocalModels } {
+    if prompt.is_empty() { return true }
+    cfg.interactive = ui.rich
+    try {
+        if prompt.starts_with("/") {
+            command(opts, mut ui, mut cfg, mut history, prompt)?
+        } else {
+            turn(mut ui, mut cfg, mut history, prompt)?
+        }
+    } catch {
+        Problem { message } => {
+            std.sys.Stdio.eprintln("\nPotato Code: $message")
+            return tty
+        }
+    }
+    true
 }
 
 pub fn main() -> u8 {

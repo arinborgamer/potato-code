@@ -25,10 +25,38 @@ pub layer LocalModels.Live: LocalModels needs { std.sys.Process, std.sys.Fs, std
     fn tags() -> str { ollama_info("http://127.0.0.1:11434/api/tags", "") }
     fn details(name: str) -> str { ollama_info("http://127.0.0.1:11434/api/show", "{\"model\":${quote(name)}}") }
     fn unload(endpoint: str, model: str) -> bool {
-        let body = "{\"model\":${quote(model)},\"keep_alive\":0,\"stream\":false}"
+        let body = unload_body(model)
         let raw = ollama_info(endpoint, body)
         unload_confirmed(raw) ?? false
     }
+}
+
+priv fn unload_body(model: str) -> str {
+    "{\"model\":${quote(model)},\"keep_alive\":0,\"stream\":false}"
+}
+
+// A detached curl waits for EOF on its config pipe before starting the transfer.
+// Windows closes our write handle even if the console disappears mid-request.
+// No user data goes into the config stream, and no API credentials are inherited.
+priv fn watch_model(cfg: Config) -> std.sys.IoChild
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Problem, std.sys.IoError } {
+    let cmd = child_command("curl")?
+    cmd.args = ["-q", "-sf", "--noproxy", "*", "--connect-timeout", "2", "--max-time", "8",
+        "--max-filesize", "65536", "--globoff", "--proto", "=http,https",
+        "--url", unload_url(cfg), "--json", unload_body(cfg.model), "--config", "-"]
+    let options = std.sys.SpawnOptions.piped()
+    options.detached = true
+    std.sys.spawn_io(cmd, options)?
+}
+
+priv fn finish_watch(move child: std.sys.IoChild, mut cfg: Config) -> bool
+    needs { std.sys.Process } {
+    let result = std.sys.IoChild.close(move child) ?? return false
+    if result.status is .Code(0) && (unload_confirmed(result.stdout) ?? false) {
+        forget_model(mut cfg)
+        return true
+    }
+    false
 }
 
 priv fn unload_confirmed(raw: str) -> bool fails { std.json.Bad } {
@@ -55,12 +83,16 @@ priv fn stop_model(mut cfg: Config) -> str needs { LocalModels } fails { Problem
     if !LocalModels.unload(url, cfg.model) {
         fail Problem { message: "Could not confirm unloading ${cfg.model}. Check ollama ps." }
     }
+    forget_model(mut cfg)
+    "Unloaded ${cfg.model}. Your next prompt will reload it.\n"
+}
+
+priv fn forget_model(mut cfg: Config) {
     let remaining: Vec<str> = []
     for name in cfg.used_models {
         if name != cfg.model { remaining.push(name.clone()) }
     }
     cfg.used_models = move remaining
-    "Unloaded ${cfg.model}. Your next prompt will reload it.\n"
 }
 
 priv fn release_models(cfg: Config) needs { LocalModels, std.sys.Stdio } {
