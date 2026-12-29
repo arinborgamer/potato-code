@@ -12,6 +12,11 @@ priv struct Console {
     mcp: Vec<Registration> = []
     stalls: u64 = 0
     color: bool = false
+    rich: bool = false
+    width: u64 = 80
+    loaded: Loaded = Loaded {}
+    recall: Vec<str> = []
+    refresh_git: bool = false
     trusted: Vec<str> = []
 }
 
@@ -80,9 +85,58 @@ priv fn paint(color: bool, style: str, text: str) -> str {
     if color { "\x1b[${style}m$text\x1b[0m" } else { text.clone() }
 }
 
+// Wrap without clipping or dropping whitespace. Users must be able to inspect
+// the entire command, including the tail, before allowing a tool to run.
+priv fn card_text(label: str, size: u64) -> str {
+    if label.str_width() <= size { return label.clone() }
+    let out = ""
+    let width: u64 = 0
+    let start: u64 = 0
+    let i: u64 = 0
+    let edge = paint(true, EDGE, "    │ ")
+    while i < label.len() {
+        let next = std.text.cluster_bounded(label, i, label.len()).end
+        let step = label[i..next].str_width()
+        if width > 0 && width + step > size {
+            out.push("${label[start..i]}\n$edge")
+            start = i
+            width = 0
+        }
+        width += step
+        i = next
+    }
+    out.push(label[start..])
+    out
+}
+
 priv fn header(ui: Console, name: str, detail: str) needs { std.sys.Stdio } fails { Problem } {
     let label = visible(detail, false)
+    if ui.rich {
+        let tool = visible(name, false)
+        let title = paint(true, ACCENT, "● $tool")
+        if label.str_width() + tool.str_width() + 7 <= ui.width {
+            output("\n  $title($label)\n")?
+        } else {
+            let width = std.num.max(8, std.u64.saturating_sub(ui.width, 7))
+            let edge = paint(true, EDGE, "    │ ")
+            output("\n  $title\n$edge${card_text(label, width)}\n")?
+        }
+        return
+    }
     output(paint(ui.color, "2", "  > $name  $label\n"))?
+}
+
+priv fn tool_status(ui: Console, failed: bool, summary: str) needs { std.sys.Stdio } fails { Problem } {
+    if !ui.rich {
+        let style = if failed { "31" } else { "2" }
+        output(paint(ui.color, style, "    $summary\n"))?
+        return
+    }
+    let mark = if failed { paint(true, "1;31", "✗") } else { paint(true, "1;32", "✓") }
+    let edge = paint(true, EDGE, "    ╰─")
+    let info = fit_label(visible(summary, false), std.u64.saturating_sub(ui.width, 11))
+    let style = if failed { "31" } else { "2" }
+    output("$edge $mark ${paint(true, style, info)}\n")?
 }
 
 priv fn diff_side(color: bool, sign: str, style: str, text: str) -> str {
@@ -105,6 +159,59 @@ priv fn line_style(text: str) -> str {
     "CRLF"
 }
 
+// Keep the line terminator distinction when comparing the two files. The
+// common prefix/suffix are elided except for one neighboring line per side.
+priv fn diff_lines(text: str) -> Vec<str> {
+    let lines = text.split("\n")
+    if text.ends_with("\n") || text.is_empty() { let _ = lines.pop() ?? "" }
+    lines
+}
+
+priv fn hunk_line(mut out: str, line: str, sign: str, color: str, unterminated: bool) {
+    let body = if !unterminated && line.ends_with("\r") { line.strip_suffix("\r") ?? "" } else { line.clone() }
+    let safe = visible(body, false)
+    out.push("    ${paint(true, color, "$sign $safe")}\n")
+    if unterminated { out.push(paint(true, "2", "    \\ No newline at end of file\n")) }
+}
+
+priv fn unified_diff(path: str, original: str, changed: str, create: bool) -> str {
+    let a = diff_lines(original)
+    let b = diff_lines(changed)
+    let a_open = !original.ends_with("\n")
+    let b_open = !changed.ends_with("\n")
+    let first: u64 = 0
+    while first < a.len() && first < b.len() && a[first] == b[first] {
+        if (first + 1 == a.len() && a_open) != (first + 1 == b.len() && b_open) { break }
+        first += 1
+    }
+    let end_a = a.len()
+    let end_b = b.len()
+    if a_open == b_open {
+        while end_a > first && end_b > first && a[end_a - 1] == b[end_b - 1] {
+            end_a -= 1
+            end_b -= 1
+        }
+    }
+    let context: u64 = if end_a < a.len() { 1 } else { 0 }
+    let start = std.u64.saturating_sub(first, 1)
+    let n_a = end_a + context - start
+    let n_b = end_b + context - start
+    let from = if n_a == 0 { 0 } else { start + 1 }
+    let to = if n_b == 0 { 0 } else { start + 1 }
+    let safe = visible(path, false)
+    let old_name = if create { "/dev/null" } else { "a/$safe" }
+    let out = paint(true, "2", "    --- $old_name\n    +++ b/$safe\n")
+    out.push(paint(true, "36", "    @@ -$from,$n_a +$to,$n_b @@\n"))
+    if line_style(original) != line_style(changed) && !create {
+        out.push(paint(true, "2", "    line endings  ${line_style(original)} -> ${line_style(changed)}\n"))
+    }
+    if start < first { hunk_line(mut out, a[start], " ", "2", false) }
+    for i in first..end_a { hunk_line(mut out, a[i], "-", "31", a_open && i + 1 == a.len()) }
+    for i in first..end_b { hunk_line(mut out, b[i], "+", "32", b_open && i + 1 == b.len()) }
+    if context > 0 { hunk_line(mut out, a[end_a], " ", "2", a_open && end_a + 1 == a.len()) }
+    out
+}
+
 priv fn show_diff(ui: Console, before: str, after: str) needs { std.sys.Stdio } fails { Problem } {
     if before.contains("\r\n") || after.contains("\r\n") {
         let detail = "    line endings  ${line_style(before)} -> ${line_style(after)}\n"
@@ -116,4 +223,317 @@ priv fn show_diff(ui: Console, before: str, after: str) needs { std.sys.Stdio } 
 
 priv fn stream_text(text: str) needs { std.sys.Stdio } fails { Problem } {
     output(visible(text, true))?
+}
+
+priv fn wait_frame(frame: u64, summary: bool) -> str {
+    let glyph = paint(true, ACCENT, tui.kit.spinner_glyph(frame))
+    let label = if summary { "Compacting…" } else { "Thinking…" }
+    "\r\x1b[2K  $glyph ${paint(true, "2", label)}"
+}
+
+// Keep the transcript in terminal scrollback. Only the current prompt uses a
+// reserved region, and only trusted drawing code emits control sequences.
+priv const ACCENT: str = "1;38;5;215"
+priv const EDGE: str = "38;5;245"
+
+priv fn git_branch(snapshot: str) -> str {
+    if !snapshot.starts_with("## ") { return "no git" }
+    let stop = snapshot.find("\n") ?? snapshot.len()
+    let branch = snapshot[3..stop].clone()
+    for prefix in ["No commits yet on ", "Initial commit on "] {
+        if branch.starts_with(prefix) { branch = branch[prefix.len()..].clone() }
+    }
+    if branch.starts_with("HEAD (") { return "detached HEAD" }
+    let end = branch.find("...") ?? branch.len()
+    visible(branch[..end], false)
+}
+
+priv fn cells(text: str, size: u64) -> str {
+    let part = ui.tokens.fit(text, size, .Right)
+    let used = part.str_width()
+    if used >= size { return part }
+    "$part${std.text.repeat(" ", size - used)}"
+}
+
+priv fn box_line(label: str, text: str, width: u64, color: bool) -> str {
+    let edge = paint(color, EDGE, "│")
+    let name = paint(color, "2", cells(label, 8))
+    let value = cells(visible(text, false), width - 12)
+    "$edge $name$value $edge\n"
+}
+
+priv fn welcome(ui: Console, cfg: Config, cols: u64, color: bool) -> str {
+    let width = std.num.min(88, cols)
+    let title = "Potato Code v0.3.0"
+    if width < 24 { return "${cells(title, width)}\n" }
+    let brand = paint(color, ACCENT, title)
+    let cap = std.text.repeat("─", width - title.len() - 5)
+    let out = "${paint(color, EDGE, "╭─ ")}$brand${paint(color, EDGE, " $cap╮")}\n"
+    let model = visible(cfg.model, false)
+    let provider = provider_name(cfg.provider)
+    let short_model = fit_label(model, width - 12 - provider.len() - 3)
+    out.push(box_line("Model", "$short_model · $provider", width, color))
+    let repo = std.path.join(ui.project.root, ui.project.prefix)
+    out.push(box_line("Repo", fit_label(visible(repo, false), width - 12), width, color))
+    out.push(box_line("Branch", git_branch(ui.project.git), width, color))
+    let agents = "AGENTS.md ${ui.loaded.agents}"
+    let memory = "MEMORY.md ${ui.loaded.memory}"
+    let skills = "Skills ${ui.skills.len()}"
+    let counts = "$agents  ·  $memory  ·  $skills"
+    if counts.str_width() + 12 <= width {
+        out.push(box_line("Loaded", counts, width, color))
+    } else {
+        out.push(box_line("Loaded", agents, width, color))
+        out.push(box_line("", memory, width, color))
+        out.push(box_line("", skills, width, color))
+    }
+    out.push(paint(color, EDGE, "╰${std.text.repeat("─", width - 2)}╯"))
+    out.push("\n")
+    out
+}
+
+priv fn fit_label(text: str, size: u64) -> str { ui.tokens.fit(text, size, .Middle) }
+
+priv struct Panel {
+    model: str = ""
+    branch: str = ""
+    percent: u64 = 0
+    approval: str = ""
+}
+
+priv fn status_line(panel: Panel, cols: u64) -> str {
+    let suffix = "${panel.percent}% context | /help"
+    if cols < suffix.len() + 11 { return fit_label(suffix, cols) }
+    let left = cols - suffix.len() - 6
+    let name = visible(panel.model, false)
+    let branch = visible(panel.branch, false)
+    let model_width = std.num.max(left / 2, left - std.num.min(left, branch.str_width()))
+    let model = fit_label(name, model_width)
+    let git = fit_label(branch, left - model.str_width())
+    "$model | $git | $suffix"
+}
+
+priv fn approval_bar(cols: u64) -> str {
+    let lead = paint(true, ACCENT, "[y]")
+    let deny = paint(true, "1;31", "[n]")
+    let trust = paint(true, "1;36", "[a]")
+    if cols < 27 { return "$lead  $deny  $trust" }
+    if cols < 40 { return "$lead yes  $deny no  $trust always" }
+    "$lead Allow  $deny Deny  $trust Always allow"
+}
+
+// The host saves the top left of its inline region with DECSC. Repaint only
+// these rows, return to the logical caret, and let Host restore console modes.
+priv fn input_frame(panel: Panel, text: str, caret: u64, cols: u64, rows: u64) -> (str, u64) {
+    let width = std.num.min(cols, 116)
+    if width < 10 || rows < 4 {
+        let hint = fit_label(text, std.u64.saturating_sub(width, 3))
+        return ("\x1b8\r\x1b[2K> $hint\x1b[?25h", 2 + hint.str_width())
+    }
+    let space = width - 6
+    let before = visible(text[..caret], false)
+    let after = visible(text[caret..], false)
+    let keep = if after.is_empty() { space - 1 } else {
+        space - std.num.min(after.str_width(), space / 3) - 1
+    }
+    let left = ui.tokens.fit(before, keep, .Left)
+    let gap = space - left.str_width()
+    let right = if text.is_empty() {
+        paint(true, "2", cells("Ask for a change or type /help", gap))
+    } else { cells(after, gap) }
+    let rule = std.text.repeat("─", width - 2)
+    let edge = paint(true, EDGE, "│")
+    let prompt = paint(true, ACCENT, ">")
+    let status = paint(true, "2", status_line(panel, width - 2))
+    let top = paint(true, EDGE, "╭$rule╮")
+    let bottom = paint(true, EDGE, "╰$rule╯")
+    let col = 5 + left.str_width()
+    let frame = "\x1b[?25l\x1b8\r\x1b[2K$top\r\n\x1b[2K$edge $prompt $left$right $edge\r\n\x1b[2K$bottom\r\n\x1b[2K  $status\x1b8\x1b[1B\x1b[${col}G\x1b[?25h"
+    (frame, col - 1)
+}
+
+priv struct Editor {
+    field: tui.TextInputState
+    index: u64
+    draft: str = ""
+}
+
+priv enum KeyAction { Wait, Submit(str), Quit }
+
+priv fn new_editor(recall: Vec<str>) -> Editor {
+    Editor { field: tui.TextInputState.single_line(), index: recall.len() }
+}
+
+priv fn edit_key(mut ed: Editor, key: tui.KeyEvent, recall: Vec<str>) -> KeyAction {
+    if key.kind == terminal.KEY_RELEASE { return .Wait }
+    if (key.mods & terminal.MOD_CTRL) != 0 {
+        if key.code == 'd' && ed.field.is_empty() { return .Quit }
+        if key.code == 'c' {
+            if ed.field.is_empty() { return .Quit }
+            ed.field.clear()
+            ed.index = recall.len()
+            return .Wait
+        }
+    }
+    if key.code == terminal.KEY_UP && ed.index > 0 {
+        if ed.index == recall.len() { ed.draft = ed.field.text() }
+        ed.index -= 1
+        ed.field.set_text(recall[ed.index].clone())
+        return .Wait
+    }
+    if key.code == terminal.KEY_DOWN && ed.index < recall.len() {
+        ed.index += 1
+        if ed.index == recall.len() { ed.field.set_text(ed.draft.clone()) }
+        else { ed.field.set_text(recall[ed.index].clone()) }
+        return .Wait
+    }
+    let action = ed.field.handle_key(key)
+    if action is .Submit { return .Submit(ed.field.text()) }
+    if action is .Cancel {
+        ed.field.clear()
+        ed.index = recall.len()
+    }
+    .Wait
+}
+
+priv service PanelInput {
+    fn read(mut ui: Console, panel: Panel) -> Option<str> fails { Problem }
+}
+
+priv fn approval_key(key: tui.KeyEvent) -> KeyAction {
+    if key.kind != terminal.KEY_PRESS { return .Wait }
+    if (key.mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER)) != 0 {
+        return .Submit("n")
+    }
+    if key.code == 'y' || key.code == 'Y' { return .Submit("y") }
+    if key.code == 'a' || key.code == 'A' { return .Submit("always") }
+    if key.code == 'n' || key.code == 'N' || key.code == terminal.KEY_ESCAPE || key.code == terminal.KEY_ENTER {
+        return .Submit("n")
+    }
+    .Wait
+}
+
+priv fn dispatch_key(mut editor: Editor, recall: Vec<str>, approval: bool, ev: terminal.Event, bytes: [u8])
+    -> KeyAction fails { Problem } {
+    if ev is .Key { code, mods, kind, .. } {
+        let key = tui.KeyEvent { code, mods, kind }
+        if approval { return approval_key(key) }
+        return edit_key(mut editor, key, recall)
+    }
+    if ev is .Paste { span } {
+        // Never let a pasted command answer a permission prompt.
+        if approval { return .Submit("n") }
+        let start = span.off.to_u64()
+        let n = span.len.to_u64()
+        if n > 262_144 || start + n > bytes.len() { fail Problem { message: "Invalid or excessive paste." } }
+        let pasted = std.text.from_utf8_lossy(bytes[start..start + n])
+        let _ = editor.field.paste(pasted)
+    }
+    .Wait
+}
+
+priv fn choice_frame(panel: Panel, width: u64) -> (str, u64) {
+    let bar = approval_bar(width)
+    let suffix = "   ·   ${visible(panel.approval, false)} for this session"
+    let detail = if width >= 40 + suffix.str_width() { paint(true, "2", suffix) } else { "" }
+    let gate = if width >= 44 { "  $bar" } else { bar }
+    ("\x1b8\r\x1b[2K$gate$detail\x1b8", 0)
+}
+
+// ConPTY reflows the screen but leaves the DECSC marker on the old row.
+// Rebuild that marker from the live caret and the previous top border.
+priv fn resize_frame(old_rule: u64, cursor: u64, cols: u64, boxed: bool) -> str {
+    let top = "\x1b8"
+    if std.os.target_os() == 2u8 && cols > 0 {
+        let above = (old_rule + cols - 1) / cols + cursor / cols
+        top = if above == 0 { "" } else { "\x1b[${above}A" }
+    }
+    let reserve = if boxed { "\n\n\n\x1b[3A" } else { "" }
+    "$top\r\x1b[J$reserve\x1b7"
+}
+
+priv fn panel_loop(mut host: terminal.Host, mut ui: Console, panel: Panel) -> Option<str>
+    needs { terminal.HostSys, ConsoleHandles, std.os.Libc, std.os.ExitCleanup } fails { Problem } {
+    let approval = !panel.approval.is_empty()
+    let editor = new_editor(ui.recall)
+    let input = terminal.input_stream()
+    let queue = std.bytes.Bytes.new()
+    let bytes: [u8; 4096] = [0; 4096]
+    let handle = input_handle()
+    let high: u16 = 0
+    let last_cols: u64 = 0
+    let last_rows: u64 = 0
+    let rule: u64 = 0
+    let cursor: u64 = 0
+    loop {
+        let size = host.size()
+        if size.ws_col > 0 { ui.width = size.ws_col.to_u64() }
+        let width = std.u64.saturating_sub(ui.width, 1)
+        let rows = size.ws_row.to_u64()
+        let boxed = !approval && width >= 10 && rows >= 4
+        let (frame, col) = if approval { choice_frame(panel, width) }
+            else { input_frame(panel, editor.field.text(), editor.field.caret(), width, rows) }
+        if last_cols != 0 && (last_cols != ui.width || last_rows != rows) {
+            let anchor = resize_frame(rule, cursor, ui.width, boxed)
+            if !host.write(anchor) { fail Problem { message: "Cannot resize terminal input." } }
+        }
+        last_cols = ui.width
+        last_rows = rows
+        rule = if boxed { std.num.min(width, 116) } else { 0 }
+        cursor = col
+        if !host.write(frame) { fail Problem { message: "Cannot render terminal input." } }
+        if handle != 0 {
+            read_win_keys(handle, input.wait_deadline(0), mut high, mut queue)?
+        } else {
+            let n = host.read(input.wait_deadline(0), mut bytes)
+            if n < 0 { return .None }
+            if n > 0 { queue.push_bytes(bytes[0..n.to_u64()]) }
+        }
+        let report = host.last_read_was_report()
+        let now = host.now()
+        loop {
+            let ev = if report { terminal.decode_host_report(mut input, queue, now) }
+                else { terminal.decode(mut input, queue, now) }
+            if ev is .None { break }
+            let action = dispatch_key(mut editor, ui.recall, approval, ev, queue)?
+            if action is .Quit { return .None }
+            if action is .Submit(reply) {
+                if reply.len() > 262_144 { fail Problem { message: "Input line exceeds 256 KiB." } }
+                return .Some(reply)
+            }
+        }
+        terminal.compact_input(mut input, mut queue)
+        if queue.len() > 262_160 || editor.field.text().len() > 262_144 {
+            fail Problem { message: "Input line exceeds 256 KiB." }
+        }
+    }
+}
+
+pub layer PanelInput.Live: PanelInput needs { terminal.HostSys, ConsoleHandles, std.os.Libc, std.os.ExitCleanup, std.sys.Stdio } {
+    fn read(mut ui: Console, panel: Panel) -> Option<str> fails { Problem } {
+        let rows: u16 = if panel.approval.is_empty() { 4 } else { 1 }
+        let host = terminal.Host.open_options(terminal.HostOptions {
+            inline: rows, probes: false, mouse: false, kitty: false
+        })
+        if !host.is_tty() {
+            let _ = terminal.Host.close(move host)
+            ui.rich = false
+            if panel.approval.is_empty() { output("> ")? }
+            else { output("  Allow ${visible(panel.approval, false)}? [y/n/always] ")? }
+            return read_line(mut ui)?
+        }
+        defer { let _ = terminal.Host.close(move host) }
+        let answer = panel_loop(mut host, mut ui, panel)?
+        if host.is_tty() {
+            let _ = host.write("\x1b8\r\x1b[J")
+            let _ = host.set_inline_rows(1)
+            if !panel.approval.is_empty() {
+                let result = answer ?? "n"
+                let label = if result == "always" { "Allowed for this session" }
+                    else if result == "y" { "Allowed once" } else { "Denied" }
+                let _ = host.write(paint(true, "2", fit_label("    │  $label", std.u64.saturating_sub(ui.width, 1))))
+            }
+        }
+        answer
+    }
 }

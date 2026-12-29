@@ -12,6 +12,7 @@ priv struct Config {
     window: u64 = 128_000
     threshold: Option<u64> = .None
     summarizing: bool = false
+    interactive: bool = false
     mcp_schemas: str = ""
 }
 
@@ -90,11 +91,22 @@ priv struct StreamState {
     parser: http.SseParser = http.SseParser.new()
     done: bool = false
     silent: bool = false
+    waiting: bool = false
+}
+
+priv fn stop_waiting(mut state: StreamState) needs { std.sys.Stdio } fails { Problem } {
+    if state.waiting {
+        output("\r\x1b[2K")?
+        state.waiting = false
+    }
 }
 
 priv fn token(mut state: StreamState, text: str) needs { std.sys.Stdio } fails { Problem } {
     if text.is_empty() { return }
-    if !state.silent { stream_text(text)? }
+    if !state.silent {
+        stop_waiting(mut state)?
+        stream_text(text)?
+    }
     state.reply.text.push(text)
 }
 
@@ -269,18 +281,46 @@ priv fn exchange(mut child: std.sys.IoChild, cfg: Config, input: str)
     -> StreamState needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Problem, std.json.Bad } {
     child.write_all(input)?
     child.close_stdin()
-    let state = StreamState { silent: cfg.summarizing }
+    let state = StreamState { silent: cfg.summarizing, waiting: cfg.interactive }
+    if state.waiting { output(wait_frame(0, state.silent))? }
+    read_stream(mut child, cfg.provider, mut state) catch {
+        err => {
+            stop_waiting(mut state)?
+            fail err
+        }
+    }
+    stop_waiting(mut state)?
+    state
+}
+
+priv fn read_stream(mut child: std.sys.IoChild, provider: Provider, mut state: StreamState)
+    needs { std.sys.Stdio } fails { std.sys.IoError, Problem, std.json.Bad } {
     let buf = std.bytes.Bytes.new()
     let total: u64 = 0
+    let frame: u64 = 0
+    let began = std.perf.now_ns()
     loop {
         buf.clear()
-        let count = child.read_stdout_some(mut buf)?
+        // Short timed reads animate the first-token wait without a worker
+        // thread. Return to the regular blocking stream as soon as text starts.
+        let count = if state.waiting {
+            child.read_stdout_within(mut buf, 100_000_000) catch {
+                std.sys.IoError { kind: .TimedOut, .. } => {
+                    if std.perf.now_ns() - began >= 185_000_000_000 {
+                        fail Problem { message: "Provider request timed out." }
+                    }
+                    frame += 1
+                    output(wait_frame(frame, state.silent))?
+                    continue
+                }
+                _ => ?
+            }
+        } else { child.read_stdout_some(mut buf)? }
         if count == 0 { break }
         total += count
         if total > 16_777_216 { fail Problem { message: "Response exceeds 16 MiB." } }
-        ingest(mut state, cfg.provider, buf)?
+        ingest(mut state, provider, buf)?
     }
-    state
 }
 
 priv fn curl_request(cfg: Config, history: Vec<str>) -> Reply

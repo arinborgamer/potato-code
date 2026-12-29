@@ -172,25 +172,39 @@ priv fn listing(pattern: str, raw: str, tree: bool) -> str
     limit_result(std.text.join(found.paths, "\n"))
 }
 
-priv fn instructions_from(mut text: str, dir: str, name: str, label: str) needs { std.sys.Fs } {
+@derive(Copy)
+priv struct Loaded {
+    agents: u64 = 0
+    memory: u64 = 0
+}
+
+priv fn instructions_from(mut text: str, mut loaded: Loaded, dir: str, name: str, label: str) needs { std.sys.Fs } {
     let body = file_text(std.path.join(dir, name)) ?? return
     if !body.trim().is_empty() {
+        if name == "AGENTS.md" { loaded.agents += 1 }
         text.push("\n\n[$label$name]\n${bounded(body.trim(), 16_384)}")
     }
 }
 
 priv fn system_context(project: Project) -> str needs { std.sys.Fs } {
+    let loaded = Loaded {}
+    load_context(project, mut loaded)
+}
+
+priv fn load_context(project: Project, mut loaded: Loaded) -> str needs { std.sys.Fs } {
+    loaded = Loaded {}
     let text = INSTRUCTIONS.clone()
     if project.id.is_empty() { return text }
-    instructions_from(mut text, project.home, "POTATO.md", "Global ")
+    instructions_from(mut text, mut loaded, project.home, "POTATO.md", "Global ")
     let names = ["POTATO.md", "AGENTS.md", "CLAUDE.md", "POTATO.local.md"]
-    for name in names { instructions_from(mut text, project.root, name, "Repository ") }
+    for name in names { instructions_from(mut text, mut loaded, project.root, name, "Repository ") }
     if !project.prefix.is_empty() {
         text.push("\n\n[Paths for tools are relative to ${visible(project.prefix, false)}/ inside the repository.]")
-        for name in names { instructions_from(mut text, ".", name, "Working directory ") }
+        for name in names { instructions_from(mut text, mut loaded, ".", name, "Working directory ") }
     }
     let memory = read_memory(project) ?? ""
     if !memory.is_empty() {
+        loaded.memory = memory.lines_views().len()
         text.push("\n\n[MEMORY.md — saved user preferences]\n$memory")
     }
     if !project.git.is_empty() { text.push("\n\n[Git branch and short status]\n${project.git}") }

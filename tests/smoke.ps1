@@ -69,6 +69,9 @@ function Test-Invocation([string[]]$Options, [int]$Code, [string]$Expected, [str
         $r = Read-Result $client
         Confirm-Result ($r.Code -eq $Code) "exit code for $Options was $($r.Code)"
         Confirm-Result (($r.Text + $r.ErrorText).Contains($Expected)) "missing $Expected for $Options"
+        if ($Options -contains '--provider' -and $Options -notcontains '--color') {
+            Confirm-Result (!$r.Text.Contains("`e") -and !$r.Text.Contains('╭') -and !$r.Text.Contains('Thinking…')) 'TUI escaped into redirected output'
+        }
         Write-Host "PASS  $Options  (exit $Code)"
     } finally { Stop-Client $client }
 }
@@ -545,7 +548,7 @@ function Test-Subdirectory {
 
 [void][IO.Directory]::CreateDirectory($dir)
 try {
-    Test-Invocation @('--version') 0 '0.2.0'
+    Test-Invocation @('--version') 0 '0.3.0'
     Test-Invocation @('--help') 0 '--base-url'
     Test-Invocation @('--provider','invalid') 2 'Choose --provider'
     Test-Invocation @('--provider','openai') 2 'OPENAI_API_KEY'
@@ -554,6 +557,7 @@ try {
     Test-Invocation @('--provider','ollama','--resume','--session','x') 2 'either --resume'
     Test-Invocation @('--provider','ollama','--session','missing') 2 'No matching session'
     Test-Invocation @('--provider','ollama','--no-color') 0 'Cleared conversation' @('/help','/clear','/quit')
+    Test-Invocation @('--provider','ollama') 0 'Auto-compact' @('/context','/quit')
     Test-Conversation anthropic $true
     Test-Conversation openai $true
     Test-Conversation ollama $true

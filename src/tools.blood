@@ -78,12 +78,17 @@ priv fn parse_tool(name: str, raw: str) -> ToolCall fails { Problem, std.json.Ba
     fail Problem { message: "Unknown tool or invalid arguments." }
 }
 
-priv fn allow(mut ui: Console, label: str) -> bool needs { std.sys.Stdio } fails { Problem } {
+priv fn allow(mut ui: Console, label: str) -> bool needs { std.sys.Stdio, PanelInput } fails { Problem } {
     if ui.trusted.contains(label) { return true }
-    output("  Allow $label? [y/n/always] (always = this tool for this session) ")?
-    let .Some(answer) = read_line(mut ui)? else { return false }
+    let reply = if ui.rich {
+        PanelInput.read(mut ui, Panel { approval: label.clone() })?
+    } else {
+        output("  Allow $label? [y/n/always] (always = this tool for this session) ")?
+        read_line(mut ui)?
+    }
+    let .Some(answer) = reply else { return false }
     let choice = answer.trim().ascii_lower_str()
-    if choice == "always" {
+    if choice == "always" || choice == "a" {
         ui.trusted.push(label.clone())
         return true
     }
@@ -184,7 +189,7 @@ priv fn replacement(text: str, old: str, fresh: str) -> str fails { Problem } {
 }
 
 priv fn edit_file(mut ui: Console, raw: str, old: str, fresh: str) -> str
-    needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Stdio, PanelInput } fails { Problem, std.sys.IoError } {
     if fresh.contains("\0") || old.len() + fresh.len() > 131_072 {
         fail Problem { message: "Edit must be text and at most 128 KiB." }
     }
@@ -201,7 +206,8 @@ priv fn edit_file(mut ui: Console, raw: str, old: str, fresh: str) -> str
     let before = if adapt { old.replace("\n", "\r\n") } else { old.clone() }
     let after = if adapt { fresh.replace("\n", "\r\n") } else { fresh.clone() }
     let changed = if create { after.clone() } else { replacement(original, before, after)? }
-    show_diff(ui, before, after)?
+    if ui.rich { output(unified_diff(path, original, changed, create))? }
+    else { show_diff(ui, before, after)? }
     if !allow(mut ui, "EditFile")? { fail Problem { message: "EditFile denied. File unchanged." } }
     let checked = local_path(raw, create)?
     if create {
@@ -343,11 +349,12 @@ pub layer Shell.Live: Shell needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
     }
 }
 
-priv fn bash(mut ui: Console, command: str) -> ToolResult needs { std.sys.Stdio, Shell } fails { Problem } {
+priv fn bash(mut ui: Console, command: str) -> ToolResult needs { std.sys.Stdio, Shell, PanelInput } fails { Problem } {
     if command.trim().is_empty() || command.contains("\0") || command.len() > 24_000 {
         return rejected("Expected a nonempty Bash command of at most 24000 bytes.")
     }
     if !allow(mut ui, "Bash")? { return rejected("Bash denied. No command was run.") }
+    ui.refresh_git = true
     let result = Shell.run(command)?
     let body = limit_result(result.text)
     match result.status {
@@ -358,7 +365,7 @@ priv fn bash(mut ui: Console, command: str) -> ToolResult needs { std.sys.Stdio,
 }
 
 priv fn run_tool(mut ui: Console, call: ToolCall) -> ToolResult
-    needs { std.sys.Fs, std.sys.Stdio, Shell, McpClient } fails { Problem, std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Stdio, Shell, McpClient, PanelInput } fails { Problem, std.sys.IoError } {
     match call {
         .ReadFile(path, start, end) => {
             header(ui, "ReadFile", path)?
@@ -396,7 +403,7 @@ priv fn run_tool(mut ui: Console, call: ToolCall) -> ToolResult
 }
 
 priv fn execute(mut ui: Console, name: str, args: str) -> ToolResult
-    needs { std.sys.Fs, std.sys.Stdio, Shell, McpClient } {
+    needs { std.sys.Fs, std.sys.Stdio, Shell, McpClient, PanelInput } {
     try {
         let call = parse_tool(name, args)?
         run_tool(mut ui, call)?

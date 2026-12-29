@@ -113,7 +113,7 @@ priv fn rpc_line(id: i64, method: str, params: str) -> str fails { jsonrpc.Error
 }
 
 priv fn initialize_line() -> str fails { Problem } {
-    let params = r#"{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"potato-code","version":"0.2.0"}}"#
+    let params = r#"{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"potato-code","version":"0.3.0"}}"#
     rpc_line(1, "initialize", params) catch {
         jsonrpc.Error { .. } => fail Problem { message: "Unable to encode MCP initialization." }
     }
@@ -327,11 +327,14 @@ priv fn register_tools(mut ui: Console, mut cfg: Config, server: McpServer, tool
     for item in move batch { ui.mcp.push(move item) }
 }
 
-priv fn setup_mcp(mut ui: Console, mut cfg: Config) needs { std.sys.Fs, std.sys.Stdio, McpClient } fails { Problem } {
+priv fn setup_mcp(mut ui: Console, mut cfg: Config) needs { std.sys.Fs, std.sys.Stdio, McpClient, PanelInput } fails { Problem } {
     let configs = configured_servers(ui.project)?
     for server in configs {
         header(ui, "MCP discovery ${server.name}", server_label(server))?
-        if !allow(mut ui, "launch ${server.name} for MCP discovery")? { continue }
+        if !allow(mut ui, "launch ${server.name} for MCP discovery")? {
+            if ui.rich { tool_status(ui, true, "Discovery denied")? }
+            continue
+        }
         let answer = McpClient.run(server, .Discover) catch {
             Problem { message } => {
                 std.sys.Stdio.eprintln("MCP ${server.name}: ${visible(message, false)}")
@@ -344,7 +347,9 @@ priv fn setup_mcp(mut ui: Console, mut cfg: Config) needs { std.sys.Fs, std.sys.
                 continue
             }
         }
-        output("  ${server.name} advertised ${answer.tools.len()} tools. Use /mcp to list them.\n")?
+        let message = "${server.name} advertised ${answer.tools.len()} tools. Use /mcp to list them."
+        if ui.rich { tool_status(ui, false, message)? }
+        else { output("  $message\n")? }
     }
 }
 
@@ -358,14 +363,18 @@ priv fn mcp_catalog(items: Vec<Registration>) -> str {
 }
 
 priv fn invoke_mcp(mut ui: Console, alias: str, args: str)
-    -> ToolResult needs { std.sys.Stdio, McpClient } fails { Problem } {
+    -> ToolResult needs { std.sys.Stdio, McpClient, PanelInput } fails { Problem } {
     for i in 0..ui.mcp.len() {
         if ui.mcp[i].alias != alias { continue }
         let server = ui.mcp[i].server.clone()
         let name = ui.mcp[i].tool.name.clone()
         let label = "MCP ${server.name}/$name"
-        header(ui, label, "${server_label(server)}  $args")?
+        // Discovery already displayed the exact executable, arguments and cwd.
+        // The immutable registration selects the same command on each call.
+        if ui.rich { header(ui, label, args)? }
+        else { header(ui, label, "${server_label(server)}  $args")? }
         if !allow(mut ui, label)? { return rejected("MCP call denied. No server was started for this call.") }
+        ui.refresh_git = true
         let answer = McpClient.run(server, .Invoke(name, args.clone()))?
         return move answer.result
     }

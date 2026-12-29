@@ -8,7 +8,15 @@ priv layer Shell.Fixture: Shell {
     }
 }
 
-priv bundle OfflineTools = { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, Shell.Fixture, McpClient.Fixture }
+priv layer PanelInput.Fixture: PanelInput needs { std.sys.Stdio } {
+    fn read(mut ui: Console, panel: Panel) -> Option<str> fails { Problem } {
+        if !panel.approval.is_empty() { output(approval_bar(ui.width))? }
+        read_line(mut ui)?
+    }
+}
+
+priv bundle OfflineTools = { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, Shell.Fixture,
+    McpClient.Fixture, PanelInput.Fixture }
 
 priv fn console() -> Console { Console { input: std.bytes.Bytes.new() } }
 

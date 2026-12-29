@@ -1,0 +1,66 @@
+namespace potato_code
+
+// ConPTY can put composed text, including both halves of an emoji, on
+// VK_MENU releases. The terminal package ignores every key-up. Keep its VT
+// mode, cleanup, event decoder and editor, and adapt just the input records.
+@derive(Copy)
+@repr(transparent)
+priv struct ConsoleHandle { priv addr: u64 }
+
+priv extern service ConsoleHandles {
+    @target(os: "windows")
+    fn standard(which: i32) -> Option<ConsoleHandle> = "GetStdHandle";
+}
+
+priv fn input_handle() -> u64 needs { ConsoleHandles } {
+    if std.os.target_os() == 2u8 {
+        let h = ConsoleHandles.standard(-10)
+        if h is .Some(value) { return value.addr }
+    }
+    0
+}
+
+priv fn win_key_bytes(mut queue: std.bytes.Bytes, mut high: u16, event: std.sys.WinInputRecord) {
+    if event.event_type != std.sys.WIN_KEY_EVENT { return }
+    let vk = event.d1 >> 16
+    let unit = (event.d2 >> 16).to_u16()
+    if unit == 0 || (event.d0 == 0 && vk != 0x12) { return }
+    let repeat = std.num.max(1u32, event.d1 & 0xffff)
+    for _i in 0..repeat.to_u64() {
+        if high != 0 {
+            let first = high
+            high = 0
+            if std.utf16.is_low_surrogate(unit) {
+                let _ = queue.push_scalar(std.utf16.surrogate_scalar(first, unit))
+                continue
+            }
+            let _ = queue.push_scalar(0xfffd)
+        }
+        if std.utf16.is_high_surrogate(unit) { high = unit }
+        else { let _ = queue.push_scalar(unit.to_u32()) }
+    }
+}
+
+// VT input translates navigation and modifier keys to byte sequences. Consume
+// resize records too, so Host.size() can update the prompt before the next key.
+priv fn read_win_keys(handle: u64, deadline: u64, mut high: u16, mut queue: std.bytes.Bytes)
+    needs { terminal.HostSys } fails { Problem } {
+    if std.os.target_os() == 2u8 {
+        let delay = std.u64.saturating_sub(deadline, std.perf.now_ns())
+        let ms = if deadline == 0 { 0xffff_ffffu64 }
+            else { (std.num.min(delay, 60_000_000_000) + 999_999) / 1_000_000 }
+        let ready = terminal.HostSys.win_wait_for_single_object(handle, ms.to_u32())
+        if ready == 258 { return }
+        if ready != 0 { fail Problem { message: "Cannot wait for console input." } }
+        let empty = std.sys.WinInputRecord { event_type: 0, pad: 0, d0: 0, d1: 0, d2: 0, d3: 0 }
+        let batch = terminal.WinInputBatch { items: [empty; 32] }
+        let count: u32 = 0
+        if terminal.HostSys.win_read_console_input_w(handle, mut batch, 32, mut count) == 0 {
+            fail Problem { message: "Cannot read console input." }
+        }
+        for i in 0..count.to_u64() {
+            win_key_bytes(mut queue, mut high, batch.items[i])
+            if queue.len() > 262_160 { fail Problem { message: "Input line exceeds 256 KiB." } }
+        }
+    }
+}

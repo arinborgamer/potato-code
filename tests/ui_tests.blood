@@ -1,0 +1,192 @@
+namespace potato_code
+
+test "Welcome and input boxes measure terminal cells and keep controls out of model and Git labels" {
+    let ui = console()
+    ui.project = Project { root: "/projects/東京/very long worktree name/🥔", git: "## main...origin/main [ahead 1]\n M main.blood" }
+    ui.loaded.agents = 1
+    ui.loaded.memory = 4
+    let cfg = demo_config(.OpenAI)
+    cfg.model = "garden-模型"
+    let wide = welcome(ui, cfg, 82, false)
+    for part in ["╭", "╰", "Potato Code v0.3.0", "garden-模型", "openai", "東京", "main",
+        "AGENTS.md 1", "MEMORY.md 4", "Skills 0"] {
+        assert wide.contains(part)
+    }
+    assert !wide.contains("\x1b") && !wide.contains("origin/main")
+    let widths: Vec<u64> = [28, 44, 72, 104]
+    for width in widths {
+        let box = welcome(ui, cfg, width, false)
+        for row in box.lines_views() { assert row.str_width() <= width }
+    }
+    ui.project.git = "## No commits yet on develop\n?? sample"
+    assert git_branch(ui.project.git) == "develop"
+    assert git_branch("") == "no git"
+    cfg.model = "bad\x1b[2J\nname"
+    let clean = welcome(ui, cfg, 80, false)
+    assert !clean.contains("\x1b") && clean.contains("bad<27>[2J\\nname")
+}
+
+test "The inline editor supports navigation, history, Unicode and bracketed paste" {
+    let recall: Vec<str> = ["older", "newest"]
+    let editor = new_editor(recall)
+    assert edit_key(mut editor, tui.KeyEvent { code: terminal.KEY_UP }, recall) is .Wait
+    assert editor.field.text() == "newest"
+    let _ = edit_key(mut editor, tui.KeyEvent { code: terminal.KEY_DOWN }, recall)
+    assert editor.field.is_empty()
+    let _ = editor.field.paste("a🥔b")
+    let _ = edit_key(mut editor, tui.KeyEvent { code: terminal.KEY_LEFT }, recall)
+    let _ = edit_key(mut editor, tui.KeyEvent { code: terminal.KEY_BACKSPACE }, recall)
+    assert editor.field.text() == "ab"
+    let _ = edit_key(mut editor, tui.KeyEvent { code: 'x' }, recall)
+    let action = edit_key(mut editor, tui.KeyEvent { code: terminal.KEY_ENTER }, recall)
+    assert action is .Submit(text) && text == "axb"
+}
+
+test "Rich tool cards correlate one permission with a complete unified hunk and outcome" {
+    provide { OfflineTools } {
+        let ui = console()
+        ui.rich = true
+        ui.color = true
+        std.sys.write_text("garden.txt", "first\nred apple\nlast\n")?
+        std.sys.Stdio.Capture.feed_text("a\n")
+        let cfg = demo_config(.OpenAI)
+        let history: Vec<str> = []
+        let calls: Vec<Invocation> = [
+            Invocation { index: 0, id: "call1", name: "EditFile", args: r#"{"path":"garden.txt","old_str":"apple","new_str":"pepper\nbean"}"# },
+            Invocation { index: 1, id: "call2", name: "ReadFile", args: r#"{"path":"missing"}"# }
+        ]
+        respond(mut ui, cfg, mut history, calls)?
+        assert std.sys.Fs.read_text("garden.txt")? == "first\nred pepper\nbean\nlast\n"
+        assert ui.trusted.contains("EditFile") && !ui.trusted.contains("Bash")
+        let screen = std.sys.Stdio.Capture.stdout_text()?
+        assert screen.contains("●") && screen.contains("EditFile") && screen.contains("garden.txt")
+        assert screen.contains("--- a/garden.txt") && screen.contains("+++ b/garden.txt")
+        assert screen.contains("@@ -1,3 +1,4 @@")
+        assert screen.contains("- red apple") && screen.contains("+ red pepper") && screen.contains("+ bean")
+        assert screen.contains("\x1b[31m") && screen.contains("\x1b[32m")
+        assert screen.find("+ bean")? < screen.find("[y]")?
+        assert screen.contains("[n]") && screen.contains("Always allow")
+        assert screen.contains("✓") && screen.contains("✗") && screen.contains("ReadFile")
+        assert !history[0].contains("\x1b") && !history[0].contains("✓")
+    }
+}
+
+test "Only explicit keys can grant permission and paste never counts as approval" {
+    let recall: Vec<str> = []
+    let ed = new_editor(recall)
+    assert approval_key(tui.KeyEvent { code: 'a' }) is .Submit(a) && a == "always"
+    assert approval_key(tui.KeyEvent { code: 'y' }) is .Submit(y) && y == "y"
+    assert approval_key(tui.KeyEvent { code: 'y', kind: terminal.KEY_RELEASE }) is .Wait
+    assert approval_key(tui.KeyEvent { code: terminal.KEY_ESCAPE }) is .Submit(n) && n == "n"
+    let ev = terminal.Event.Paste { span: std.bytes.Span { off: 0, len: 1 } }
+    assert dispatch_key(mut ed, recall, true, ev, b"y")? is .Submit(denied) && denied == "n"
+    assert dispatch_key(mut ed, recall, false, ev, b"y")? is .Wait
+    assert ed.field.text() == "y"
+}
+
+test "The first streaming token clears the waiting line once and summaries stay private" {
+    provide { std.sys.Stdio.Capture } {
+        let state = StreamState { waiting: true }
+        assert wait_frame(0, false) != wait_frame(1, false)
+        assert wait_frame(0, true).contains("Compacting")
+        token(mut state, "")?
+        assert state.waiting
+        token(mut state, "first")?
+        token(mut state, " second")?
+        stop_waiting(mut state)?
+        assert !state.waiting && state.reply.text == "first second"
+        assert std.sys.Stdio.Capture.stdout_text()? == "\r\x1b[2Kfirst second"
+        let silent = StreamState { silent: true, waiting: true }
+        token(mut silent, "private summary")?
+        stop_waiting(mut silent)?
+        assert !std.sys.Stdio.Capture.stdout_text()?.contains("private summary")
+    }
+}
+
+test "Input frames reserve a caret cell and status uses the current model, branch and budget" {
+    let panel = Panel { model: "garden", branch: "feature/seeds", percent: 86 }
+    let status = status_line(panel, 84)
+    assert status == "garden | feature/seeds | 86% context | /help"
+    let text = "start ${std.text.repeat("長", 100)} end"
+    let (frame, caret) = input_frame(panel, text, text.len(), 48, 24)
+    assert caret < 48
+    assert frame.contains("╭─") && frame.contains("…") && frame.contains(" end") && frame.contains("/help")
+    assert frame.ends_with("\x1b[?25h")
+    for size in 0..84 { assert status_line(panel, size).str_width() <= size }
+    let malicious = "ok\n\x1b[2J"
+    let (safe, _) = input_frame(panel, malicious, malicious.len(), 64, 24)
+    assert !safe.contains("\x1b[2J") && safe.contains("\\n<27>")
+}
+
+test "Diff hunks preserve correct offsets, CRLF, missing final newline and file creation" {
+    let create = unified_diff("n", "", "new", true)
+    assert create.contains("--- /dev/null") && create.contains("@@ -0,0 +1,1 @@")
+    assert create.contains("+ new") && create.contains("No newline")
+    let edit = unified_diff("doc", "one\r\ntwo\r\nold\r\nfour\r\nfive\r\n",
+        "one\r\ntwo\r\nfresh\r\nfour\r\nfive\r\n", false)
+    assert edit.contains("@@ -2,3 +2,3 @@") && edit.contains("- old") && edit.contains("+ fresh")
+    assert !edit.contains("five") && !edit.contains("\r")
+    let final_lf = unified_diff("doc", "apple", "apple\n", false)
+    assert final_lf.contains("- apple") && final_lf.contains("+ apple")
+    let remove = unified_diff("n", "only\n", "", false)
+    assert remove.contains("@@ -1,1 +0,0 @@")
+}
+
+test "Long tool arguments wrap on complete cells without dropping characters" {
+    let label = "read 'two  spaces' 🥔 ${std.text.repeat("長", 50)}   --and-do-this-too"
+    let text = card_text(label, 13)
+    let edge = paint(true, EDGE, "    │ ")
+    assert text.contains(edge)
+    for row in text.split("\n$edge") { assert row.str_width() <= 13 }
+    assert text.replace("\n$edge", "") == label
+}
+
+test "The welcome counters reflect files read from disk and clear on reload" {
+    provide { OfflineTools } {
+        let ui = console()
+        ui.project = Project { home: "/home", id: "repo" }
+        let cfg = demo_config(.Ollama)
+        std.sys.write_text("AGENTS.md", "Team policy")?
+        let _ = save_memory(ui.project, "Keep the green theme.")?
+        put_skill(".potato", "test", "check", "Local checks", "Run tests.")?
+        reload_context(mut ui, mut cfg)?
+        assert ui.loaded.memory == 1 && ui.loaded.agents == 1 && ui.skills.len() == 1
+        std.sys.Fs.remove("AGENTS.md")?
+        write_memory(ui.project, "")?
+        reload_context(mut ui, mut cfg)?
+        assert ui.loaded.memory == 0 && ui.loaded.agents == 0
+    }
+}
+
+test "Terminal decoder preserves typed supplementary Unicode characters" {
+    let input = terminal.input_stream()
+    let raw = "足-🥔-🌍-test"
+    let recall: Vec<str> = []
+    let ed = new_editor(recall)
+    loop {
+        let ev = terminal.decode(mut input, raw, 0)
+        if ev is .None { break }
+        let _ = dispatch_key(mut ed, recall, false, ev, raw)?
+    }
+    assert ed.field.text() == raw
+    assert ed.field.caret() == raw.len()
+}
+
+test "ConPTY composition accepts Alt releases and skips ordinary key-up duplicates" {
+    let queue = std.bytes.Bytes.new()
+    let high: u16 = 0
+    let record = std.sys.WinInputRecord { event_type: std.sys.WIN_KEY_EVENT, pad: 0,
+        d0: 0, d1: 0x0012_0001, d2: 0xd83e_0000, d3: 0 }
+    win_key_bytes(mut queue, mut high, record)
+    assert queue.len() == 0
+    record.d2 = 0xdd54_0000
+    win_key_bytes(mut queue, mut high, record)
+    record.d1 = 0x0041_0002
+    record.d2 = 0x0061_0000
+    record.d0 = 1
+    win_key_bytes(mut queue, mut high, record)
+    record.d0 = 0
+    win_key_bytes(mut queue, mut high, record)
+    assert queue.to_str()? == "🥔aa"
+    assert high == 0
+}

@@ -40,7 +40,7 @@ priv fn tool_message(provider: Provider, id: str, result: ToolResult) -> str {
 }
 
 priv fn respond(mut ui: Console, cfg: Config, mut history: Vec<str>, calls: Vec<Invocation>)
-    needs { std.sys.Fs, std.sys.Stdio, Shell, McpClient } fails { Problem } {
+    needs { std.sys.Fs, std.sys.Stdio, Shell, McpClient, PanelInput } fails { Problem } {
     let provider = cfg.provider
     let results: Vec<str> = []
     for call in calls {
@@ -55,10 +55,10 @@ priv fn respond(mut ui: Console, cfg: Config, mut history: Vec<str>, calls: Vec<
             output("    Tool output truncated to protect the context window.\n")?
         }
         let summary = if result.failed { visible(limit_result(result.text), false) }
-            else if call.name == "EditFile" { visible(result.text, false) }
+            else if call.name == "EditFile" || (ui.rich && call.name == "SaveMemory") { visible(result.text, false) }
+            else if ui.rich && call.name == "Bash" { visible(result.text.trim(), false) }
             else { "${result.text.len()} bytes returned" }
-        let style = if result.failed { "31" } else { "2" }
-        output(paint(ui.color, style, "    $summary\n"))?
+        tool_status(ui, result.failed, summary)?
         if provider is .Anthropic { results.push(move message) }
         else { history.push(move message) }
     }
@@ -69,7 +69,7 @@ priv fn respond(mut ui: Console, cfg: Config, mut history: Vec<str>, calls: Vec<
 }
 
 priv fn turn(mut ui: Console, mut cfg: Config, mut history: Vec<str>, prompt: str)
-    needs { LlmClient, std.sys.Fs, std.sys.Stdio, std.sys.Clock, Shell, McpClient } fails { Problem } {
+    needs { LlmClient, std.sys.Fs, std.sys.Stdio, std.sys.Clock, Shell, McpClient, PanelInput } fails { Problem } {
     history.push(user_message(prompt))
     let rounds: u64 = 0
     while rounds <= MAX_ROUNDS {
