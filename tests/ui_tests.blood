@@ -8,7 +8,7 @@ test "Welcome and input boxes measure terminal cells and keep controls out of mo
     let cfg = demo_config(.OpenAI)
     cfg.model = "garden-模型"
     let wide = welcome(ui, cfg, 82, false)
-    for part in ["╭", "╰", "Potato Code v0.3.3", "garden-模型", "openai", "東京", "main",
+    for part in ["╭", "╰", "Potato Code v1.0.0", "garden-模型", "openai", "東京", "main",
         "AGENTS.md 1", "MEMORY.md 4", "Skills 0"] {
         assert wide.contains(part)
     }

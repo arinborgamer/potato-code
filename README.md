@@ -1,15 +1,23 @@
 # Potato Code
 
-**A native terminal coding agent written in Blood.** Ask for a change, inspect the proposed diff, approve it with one key and pick up the conversation later. Use local Ollama, Anthropic, OpenAI, NVIDIA NIM, Groq, OpenRouter or a custom API. The agent runs without Node.js, Python or a database server.
+**A 1.89 MiB terminal coding agent for Windows with local Ollama support.**
 
-[Windows x86-64 executable](potato-code.exe) · [Quickstart](#quickstart) · [Commands](#commands) · [Build from source](#build-from-source)
+Run a local model with Ollama, review a diff before it touches your files, then type `/stop` to unload the model without losing your conversation. On Windows, closing the terminal with **X** also requests an unload.
 
-## What’s in v0.3.3
+The size covers the native Windows x64 client. Model weights and external tools are separate. Written in [Blood](https://github.com/anomalyco/blood), the client runs without Node.js, Python or a database server.
+
+[Quickstart](#quickstart) · [Commands](#commands) · [Providers](#providers) · [Build from source](#build-from-source) · [Contribute](CONTRIBUTING.md)
+
+![Potato Code shows a port change from 3000 to 8080 and waits for approval](docs/approval.svg)
+
+*Terminal capture with a scripted local provider, restyled for readability. The project path is shortened. The file stays unchanged until approval.*
+
+## What’s in v1.0.0
 
 - **Local Ollama memory** is released on normal exit and when you close Windows Terminal with **X**. Enter `/stop` between prompts to unload the selected model and keep your chat open. The next message reloads it.
 - **Session controls** let you inspect the project, resume a conversation, refresh instructions and revoke approvals without restarting.
 - **Windows launcher** opens Ollama in a new Windows Terminal window, even when the executable and project paths contain spaces.
-- **Provider selection** adds NVIDIA NIM, Groq, OpenRouter and custom endpoints. Use `--no-stream` for JSON-only servers and `--no-tools` for chat-only models.
+- **Provider selection** includes Ollama, Anthropic, OpenAI, NVIDIA NIM, Groq, OpenRouter and custom endpoints. Use `--no-stream` for JSON-only servers and `--no-tools` for chat-only models.
 - **Interactive shell** shows the active model and provider, repository path, Git branch and loaded instructions, memory lines and skills. A live status line tracks the context budget.
 - **Tool cards** show arguments, red and green unified diff hunks, and a ✓ or ✗ outcome. A small activity indicator clears when the first text arrives.
 - **Repository context** picks up `POTATO.md`, `AGENTS.md` and `CLAUDE.md`, then adds the current branch, short status and an ignore-aware directory listing.
@@ -285,7 +293,7 @@ blood --frozen build --release --opt z --lto full -o potato-code
 
 Run `pwsh -NoProfile -File ./tests/smoke.ps1 -Binary ./potato-code.exe` on Windows or substitute `./potato-code` on Unix. The [test suite](tests) uses `std.sys.MemFs`, captured I/O and injected layers. CLI checks use loopback SSE and JSON fixtures, a disposable Git worktree and a local MCP subprocess. They need no provider account. Run `pwsh -NoProfile -File ./tests/launcher.ps1` on Windows to check argument boundaries in a directory with spaces.
 
-The v0.3.3 Windows executable is **1.89 MiB**. Both builds passed **97/97** tests. The extracted Windows release passed **47/47** CLI checks, including forced process termination. The launcher also passed its separate path quoting test.
+The v1.0.0 Windows executable is **1.89 MiB**. Both builds passed **97/97** tests. The extracted Windows release passed **47/47** CLI checks, including forced process termination. The launcher also passed its separate path quoting test.
 
 The v0.3.2 Windows build passed **95/95** tests in both development and release modes. Live Ollama checks confirmed that `/stop` freed the model, the next prompt reloaded it, and `/quit` unloaded it again.
 
