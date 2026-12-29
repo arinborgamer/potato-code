@@ -1,0 +1,42 @@
+namespace potato_code
+
+priv layer LocalModels.Fixture: LocalModels {
+    fn tags() -> str {
+        r#"{"models":[{"name":"remote:cloud","size":1},{"name":"encoder:latest","size":10},{"name":"bad\nlabel","size":2},{"name":"custom:3b","size":99},{"name":"large:27b","size":99999},{"name":"remote","remote_host":"https://example.org","size":1}]}"#
+    }
+    fn details(name: str) -> str {
+        if name == "encoder:latest" { return r#"{"capabilities":["embedding"]}"# }
+        r#"{"capabilities":["completion","tools"]}"#
+    }
+}
+
+test "Local Ollama selection skips cloud tags, embedding models and unsafe labels" {
+    provide { LocalModels.Fixture, std.sys.Env.Test } {
+        let opts = cli.parse<Options>(["--provider", "ollama"])?
+        let cfg = configure(opts)?
+        select_local_model(opts, mut cfg)
+        assert cfg.model == "custom:3b"
+        for line in ["--resume", "--session abc", "--base-url http://127.0.0.1:8888", "--model pinned"] {
+            let args = "--provider ollama $line".split(" ")
+            let request = cli.parse<Options>(args)?
+            let exact = configure(request)?
+            let initial = exact.model.clone()
+            select_local_model(request, mut exact)
+            assert exact.model == initial
+        }
+    }
+}
+
+test "Ollama defaults stay usable when the local catalog is unavailable" {
+    provide { LocalModels.Down, std.sys.Env.Test } {
+        let opts = cli.parse<Options>(["--provider", "ollama"])?
+        let cfg = configure(opts)?
+        select_local_model(opts, mut cfg)
+        assert cfg.model == "llama3.2"
+    }
+}
+
+priv layer LocalModels.Down: LocalModels {
+    fn tags() -> str { "offline" }
+    fn details(name: str) -> str { "" }
+}

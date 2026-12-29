@@ -1,0 +1,67 @@
+namespace potato_code
+
+priv service LocalModels {
+    fn tags() -> str
+    fn details(name: str) -> str
+}
+
+// Probe only the built-in loopback server. A proxy or an explicit model may
+// have different discovery semantics and must never be silently replaced.
+priv fn ollama_info(path: str, body: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let cmd = child_command("curl") ?? return ""
+    cmd.args = ["-q", "-sf", "--noproxy", "*", "--max-time", "2", "--max-filesize", "2097152",
+        "--url", "http://127.0.0.1:11434/api/$path"]
+    if !body.is_empty() {
+        cmd.args.push("--json")
+        cmd.args.push(body.clone())
+    }
+    cmd.timeout_ns = 3_000_000_000
+    let result = std.sys.Process.run(cmd) ?? return ""
+    if result.status is .Code(0) { move result.stdout } else { "" }
+}
+
+pub layer LocalModels.Live: LocalModels needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    fn tags() -> str { ollama_info("tags", "") }
+    fn details(name: str) -> str { ollama_info("show", "{\"model\":${quote(name)}}") }
+}
+
+priv struct Candidate { name: str, bytes: u64 }
+
+priv fn supports_tools(raw: str) -> bool fails { std.json.Bad } {
+    let doc = std.json.Cursor.new(raw)
+    let caps = doc.field("capabilities")?
+    while caps.next_elem()? is .Some(item) {
+        if item.as_str()? == "tools" { return true }
+    }
+    false
+}
+
+priv fn find_local_model() -> Option<str> needs { LocalModels } fails { std.json.Bad } {
+    let raw = LocalModels.tags()
+    let doc = std.json.Cursor.new(raw)
+    let models = doc.field("models")?
+    let candidates: Vec<Candidate> = []
+    while models.next_elem()? is .Some(entry) {
+        let name = entry.str_or("name", "")?
+        if name.is_empty() || name.len() > 512 || visible(name, false) != name
+            || name.ends_with(":cloud") || name.ends_with("-cloud")
+            || !entry.str_or("remote_host", "")?.is_empty() || !entry.str_or("remote_model", "")?.is_empty() { continue }
+        let bytes = if name == "llama3.2:latest" { 0u64 } else { entry.u64_or("size", std.u64.MAX)? }
+        candidates.push(Candidate { name, bytes })
+    }
+    candidates.sort_by { a, b => a.bytes.cmp(b.bytes) }
+    for i in 0..std.num.min(candidates.len(), 12) {
+        let name = candidates[i].name.clone()
+        let details = LocalModels.details(name)
+        if details.is_empty() { continue }
+        if supports_tools(details) ?? false { return .Some(name) }
+    }
+    .None
+}
+
+priv fn select_local_model(opts: Options, mut cfg: Config) needs { LocalModels } {
+    if !(cfg.provider is .Ollama) || opts.model.is_some() || opts.base_url.is_some()
+        || opts.resume || opts.session.is_some() { return }
+    let found = find_local_model() ?? .None
+    if found is .Some(model) { cfg.model = model.clone() }
+}

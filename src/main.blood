@@ -193,10 +193,11 @@ priv fn next_prompt(mut ui: Console, cfg: Config, history: Vec<str>, tty: bool) 
 
 priv fn repl(opts: Options) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Random, LlmClient, Shell, GitInfo,
-        McpClient, PanelInput, std.os.Libc } fails { Problem } {
+        McpClient, PanelInput, LocalModels, std.os.Libc } fails { Problem } {
     let cfg = configure(opts)?
     let tty = std.sys.Stdio.is_tty(0)
     let interactive = tty && std.sys.Stdio.is_tty(1) && (std.sys.Env.var("TERM") ?? "") != "dumb"
+    if interactive { select_local_model(opts, mut cfg) }
     let color = !opts.no_color && (opts.color || (interactive && std.sys.Env.var("NO_COLOR").is_none()))
         && std.sys.enable_vt_if_console(1)
     let width: u64 = if interactive {
@@ -242,7 +243,7 @@ priv fn repl(opts: Options) -> u8
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, ConsoleHandles, PanelInput.Live,
-        Shell.Live, LlmClient.Live, GitInfo.Live, McpClient.Live } {
+        Shell.Live, LlmClient.Live, GitInfo.Live, McpClient.Live, LocalModels.Live } {
         let opts = cli.parse<Options>(std.os.args()) catch { usage => return cli.report(move usage) }
         repl(opts) catch {
             Problem { message } => {

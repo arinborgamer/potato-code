@@ -98,6 +98,10 @@ jobs:
           $version = & (Resolve-Path -LiteralPath $binary).Path --version
           if ("v$version" -cne $env:GITHUB_REF_NAME) { throw 'Tag does not match the binary version' }
           & ./tests/smoke.ps1 -Binary $binary
+          if ($IsWindows) {
+            & ./tests/launcher.ps1
+            Copy-Item -LiteralPath 'Potato Code.cmd' -Destination staging
+          }
 
       - name: Archive the Unix executable with its mode
         if: runner.os != 'Windows'
@@ -107,7 +111,7 @@ jobs:
       - name: Archive the Windows executable
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -LiteralPath staging/potato-code.exe -DestinationPath "release/potato-code-$env:GITHUB_REF_NAME-${{ matrix.target }}.zip"
+        run: Compress-Archive -LiteralPath 'staging/potato-code.exe','staging/Potato Code.cmd' -DestinationPath "release/potato-code-$env:GITHUB_REF_NAME-${{ matrix.target }}.zip"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
