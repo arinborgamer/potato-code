@@ -16,7 +16,7 @@ priv layer PanelInput.Fixture: PanelInput needs { std.sys.Stdio } {
 }
 
 priv bundle OfflineTools = { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Fixed, Shell.Fixture,
-    McpClient.Fixture, PanelInput.Fixture }
+    McpClient.Fixture, PanelInput.Fixture, LocalModels.Fixture }
 
 priv fn console() -> Console { Console { input: std.bytes.Bytes.new() } }
 

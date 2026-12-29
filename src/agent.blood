@@ -70,6 +70,7 @@ priv fn respond(mut ui: Console, cfg: Config, mut history: Vec<str>, calls: Vec<
 
 priv fn turn(mut ui: Console, mut cfg: Config, mut history: Vec<str>, prompt: str)
     needs { LlmClient, std.sys.Fs, std.sys.Stdio, std.sys.Clock, Shell, McpClient, PanelInput } fails { Problem } {
+    if cfg.model.is_empty() { fail Problem { message: MODEL_HINT.clone() } }
     history.push(user_message(prompt))
     let rounds: u64 = 0
     while rounds <= MAX_ROUNDS {

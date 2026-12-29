@@ -66,7 +66,7 @@ priv fn start_chat(opts: Options, mut ui: Console, mut cfg: Config) -> Vec<str>
 priv const HELP: str = "Enter a task on one line. /quit exits.\n/context shows token usage. /autocompact <tokens|off> changes the threshold.\n/compact [focus] summarizes the conversation and reloads repository context.\n/sessions lists saved IDs. /model <name> switches model. /clear starts a fresh session.\n/memory shows preferences. /memory clear removes them from local memory.\nReadFile, Grep and Glob can share workspace data with the provider.\nEditFile, Bash and SaveMemory ask first. 'always' trusts that tool until /clear or exit.\n"
 
 priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Vec<str>, prompt: str)
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, LlmClient, Shell, McpClient, PanelInput } fails { Problem } {
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, LlmClient, Shell, McpClient, PanelInput, LocalModels } fails { Problem } {
     let end = prompt.find(" ") ?? prompt.len()
     let name = prompt[..end].clone()
     let arg = prompt[end..].trim()
@@ -78,6 +78,7 @@ priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Ve
         output("/skills lists available skills. /<skill-name> [request] loads one for the next turn.\n")?
         output("/mcp lists approved servers and tools. MCP calls ask for separate approval.\n")?
         output("/providers lists provider names and setup options.\n")?
+        if builtin_ollama(cfg) { output("/models lists local Ollama tags. /model auto retries discovery.\n")? }
     } else if name == "/providers" {
         output("Start with --provider <name> and optionally --model <id>.\n")?
         output("ollama       local tool-capable model, no key\nanthropic    ANTHROPIC_API_KEY\nopenai       OPENAI_API_KEY\n")?
@@ -100,18 +101,23 @@ priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Ve
         compact_history(mut ui, mut cfg, mut history, count, arg, false)?
     } else if name == "/sessions" {
         output(list_sessions(ui.project, cfg, ui.session.id)?)?
+    } else if prompt == "/models" {
+        output(model_catalog(cfg))?
     } else if prompt == "/model" {
-        output("${provider_name(cfg.provider)} / ${cfg.model}. Switch with /model <name>.\n")?
+        output("${provider_name(cfg.provider)} / ${model_label(cfg)}. Switch with /model <name>.\n")?
     } else if name == "/model" {
         if arg.is_empty() || arg.len() > 512 || visible(arg, false) != arg {
             fail Problem { message: "Use /model <name>." }
         }
-        cfg.model = arg.clone()
-        cfg.window = window_for(opts, cfg.provider, arg)?
+        let selected = if arg == "auto" && builtin_ollama(cfg) {
+            find_local_model(cfg.tools) ?? fail Problem { message: MODEL_HINT.clone() }
+        } else { arg.clone() }
+        cfg.model = selected.clone()
+        cfg.window = window_for(opts, cfg.provider, selected)?
         if trigger(cfg) > cfg.window { cfg.threshold = .None }
         ui.stalls = 0
         checkpoint(ui.project, mut ui.session, cfg, history)?
-        output("Model $arg\n")?
+        output("Model $selected\n")?
     } else if prompt == "/memory clear" {
         write_memory(ui.project, "")?
         reload_context(mut ui, mut cfg)?
@@ -146,7 +152,7 @@ priv fn next_prompt(mut ui: Console, cfg: Config, history: Vec<str>, tty: bool) 
         ui.project.git = git_snapshot(GitInfo.status(), ui.project.prefix)
         ui.refresh_git = false
     }
-    let panel = Panel { model: cfg.model.clone(), branch: git_branch(ui.project.git),
+    let panel = Panel { model: model_label(cfg), branch: git_branch(ui.project.git),
         percent: estimate(cfg, history) * 100 / cfg.window }
     let .Some(line) = PanelInput.read(mut ui, panel)? else { return .None }
     if ui.rich && !line.trim().is_empty() {
@@ -163,9 +169,13 @@ priv fn repl(opts: Options) -> u8
     let cfg = configure(opts)?
     let tty = std.sys.Stdio.is_tty(0)
     let interactive = tty && std.sys.Stdio.is_tty(1) && (std.sys.Env.var("TERM") ?? "") != "dumb"
-    if interactive { select_local_model(opts, mut cfg) }
     let color = !opts.no_color && (opts.color || (interactive && std.sys.Env.var("NO_COLOR").is_none()))
         && std.sys.enable_vt_if_console(1)
+    if interactive && needs_discovery(opts, cfg) {
+        if color { output(paint(true, "2", "Checking Ollama…"))? }
+        select_local_model(opts, mut cfg)
+        if color { output("\r\x1b[2K")? }
+    }
     let width: u64 = if interactive {
         try { std.os.term_winsize(1)?.cols.to_u64() } catch { std.os.Errno { .. } => 0 }
     } else { 0 }
@@ -178,9 +188,10 @@ priv fn repl(opts: Options) -> u8
     }
     else {
         let title = paint(color, "1;33", "Potato Code")
-        let label = paint(color, "2", "${provider_name(cfg.provider)} / ${cfg.model}  |  /help")
+        let label = paint(color, "2", "${provider_name(cfg.provider)} / ${model_label(cfg)}  |  /help")
         output("$title  $label\n")?
     }
+    if cfg.model.is_empty() { output("$MODEL_HINT\n")? }
     if !history.is_empty() { output("Resumed ${visible(ui.session.id, false)}\n")? }
     if cfg.tools {
         setup_mcp(mut ui, mut cfg) catch {

@@ -1,6 +1,6 @@
 namespace potato_code
 
-priv layer LocalModels.Fixture: LocalModels {
+pub layer LocalModels.Fixture: LocalModels {
     fn tags() -> str {
         r#"{"models":[{"name":"remote:cloud","size":1},{"name":"encoder:latest","size":10},{"name":"bad\nlabel","size":2},{"name":"custom:3b","size":99},{"name":"large:27b","size":99999},{"name":"remote","remote_host":"https://example.org","size":1}]}"#
     }
@@ -33,12 +33,66 @@ test "Local discovery distinguishes text-only chat from embedding and tool model
     assert !supports_model(r#"{"capabilities":["embedding"]}"#, false)?
 }
 
-test "Ollama defaults stay usable when the local catalog is unavailable" {
+test "An unavailable catalog cannot silently select a missing local model" {
     provide { LocalModels.Down, std.sys.Env.Test } {
         let opts = cli.parse<Options>(["--provider", "ollama"])?
         let cfg = configure(opts)?
         select_local_model(opts, mut cfg)
-        assert cfg.model == "llama3.2"
+        assert cfg.model.is_empty() && model_label(cfg) == "no model selected"
+        assert model_catalog(cfg).contains("/model auto")
+    }
+}
+
+test "Ollama listing and retry respect the selected endpoint and block a missing model" {
+    provide { OfflineTools, std.sys.Random.Fixed, std.sys.Env.Test, LlmClient.Fails } {
+        let opts = cli.parse<Options>(["--provider", "ollama"])?
+        let cfg = configure(opts)?
+        let ui = console()
+        let history: Vec<str> = []
+        cfg.model = ""
+        let blocked = try { turn(mut ui, mut cfg, mut history, "no request")?; false } catch {
+            Problem { message } => message == MODEL_HINT
+        }
+        assert blocked && history.is_empty()
+        command(opts, mut ui, mut cfg, mut history, "/models")?
+        let text = std.sys.Stdio.Capture.stdout_text()?
+        assert text.contains("custom:3b") && !text.contains("remote") && !text.contains("bad")
+        command(opts, mut ui, mut cfg, mut history, "/model auto")?
+        assert cfg.model == "custom:3b" && model_catalog(cfg).contains("* custom:3b")
+        cfg.endpoint = "https://example.org/other"
+        assert !model_catalog(cfg).contains("custom:3b")
+        command(opts, mut ui, mut cfg, mut history, "/model auto")?
+        assert cfg.model == "auto"
+    }
+}
+
+test "One malformed Ollama tag does not hide a valid local installation" {
+    let rows = candidates_from(r#"{"models":[{"name":88},{"name":"bad","remote_host":32},{"name":"ok:3b","size":"unknown"}]}"#)?
+    assert rows.len() == 1 && rows[0].name == "ok:3b"
+}
+
+priv layer LocalModels.SlowStart: LocalModels needs { std.sys.Fs } {
+    fn tags() -> str {
+        if !(std.sys.Fs.exists("tags-request") ?? false) {
+            let _ = try std.sys.write_text("tags-request", "sent")
+            return ""
+        }
+        r#"{"models":[{"name":"recovered:3b"}]}"#
+    }
+    fn details(name: str) -> str {
+        if !(std.sys.Fs.exists("detail-request") ?? false) {
+            let _ = try std.sys.write_text("detail-request", name)
+            return ""
+        }
+        r#"{"capabilities":["tools"]}"#
+    }
+}
+
+test "Transient catalog and capability failures each receive a bounded retry" {
+    provide { std.sys.MemFs, LocalModels.SlowStart } {
+        let model = find_local_model(true)
+        assert model is .Some(name) && name == "recovered:3b"
+        assert std.sys.Fs.read_text("detail-request")? == "recovered:3b"
     }
 }
 

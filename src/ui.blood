@@ -261,7 +261,7 @@ priv fn welcome(ui: Console, cfg: Config, cols: u64, color: bool) -> str {
     let brand = paint(color, ACCENT, title)
     let cap = std.text.repeat("─", width - title.len() - 5)
     let out = "${paint(color, EDGE, "╭─ ")}$brand${paint(color, EDGE, " $cap╮")}\n"
-    let model = visible(cfg.model, false)
+    let model = visible(model_label(cfg), false)
     let provider = provider_name(cfg.provider)
     // Long provider names can consume the entire value column on a narrow
     // console. Split the row before subtracting the provider's width.
