@@ -2,11 +2,11 @@
 
 # Potato Code
 
-**A 1.90 MiB terminal coding agent for Windows with local Ollama support.**
+**A native terminal coding agent written in [Blood](https://github.com/anomalyco/blood) for Windows and Linux.**
 
-Run a local model with Ollama, review a diff before it touches your files, then type `/stop` to unload the model without losing your conversation. On Windows, closing the terminal with **X** also requests an unload.
+Choose **Ollama, Anthropic, OpenAI, NVIDIA NIM, Groq, OpenRouter or a custom API**. Review proposed edits, approve commands and resume your conversation later.
 
-The size covers the native Windows x64 client. Model weights and external tools are separate. Written in [Blood](https://github.com/anomalyco/blood), the client runs without Node.js, Python or a database server.
+The Windows x64 client is **1.90 MiB**, excluding model weights and external tools. The [application source](src) is entirely Blood. GitHub’s language chart currently omits `.blood` files. PowerShell runs benchmarks and integration tests, Python handles an optional legacy session import, and the batch file launches the Windows client.
 
 [Download v1.0.0](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.0) · [Quickstart](#quickstart) · [Commands](#commands) · [Providers](#providers) · [Build from source](#build-from-source) · [MIT license](LICENSE)
 
@@ -31,6 +31,8 @@ The size covers the native Windows x64 client. Model weights and external tools 
 
 ## Quickstart
 
+**Choose a model first.** For a small local setup, start with `granite4:3b`, tested on Windows. For hosted inference, skip the Ollama setup and choose a [provider](#providers) with a model you can access. Use a model that supports tool calls for editing. For plain chat, add `--no-tools`.
+
 For a local chat, install [Ollama](https://ollama.com/download), start it and run `ollama list`. If you have no local models, `ollama pull granite4:3b` downloads one example. Check available RAM before downloading large models.
 
 Use the Windows executable and launcher in this checkout or download the Windows ZIP from the repository’s Releases page when available. Run `Get-FileHash .\potato-code-*-windows-x86_64.zip -Algorithm SHA256` in PowerShell and compare the result with the release’s `SHA256SUMS.txt` before extracting.
@@ -43,7 +45,7 @@ To work in a different project, put the executable on `PATH` or run it by path f
 
 ```powershell
 .\potato-code.exe --version
-.\potato-code.exe --provider ollama
+.\potato-code.exe --provider ollama --model granite4:3b
 ```
 
 With no arguments at a terminal, Potato Code defaults to Ollama if `ANTHROPIC_API_KEY` is empty and Anthropic otherwise. Specify `--provider ollama` to keep inference local regardless of your environment.
