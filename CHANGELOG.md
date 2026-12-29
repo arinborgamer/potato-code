@@ -2,7 +2,7 @@
 
 ## 1.0.0
 
-First public release, licensed under the [MIT License](LICENSE). A pixel potato joins the welcome panel in wide color terminals. The commands, provider settings and JSONL session format carry over from 0.3.3 without migration.
+First public release, licensed under the [MIT License](https://github.com/arinborgamer/potato-code/blob/v1.0.0/LICENSE). A pixel potato joins the welcome panel in wide color terminals. The commands, provider settings and JSONL session format carry over from 0.3.3 without migration.
 
 - Run local Ollama models or connect to Anthropic, OpenAI, NVIDIA NIM, Groq, OpenRouter and custom APIs.
 - Review proposed file edits, approve shell commands and revoke standing approvals with `/permissions reset`.
@@ -15,4 +15,4 @@ Use a trusted working directory. Files read by the agent can be sent to your cho
 
 The Windows close helper depends on curl and a reachable local Ollama server. Killing the entire process tree can bypass cleanup. Linux and macOS use normal exit cleanup.
 
-See the [quickstart](README.md#quickstart) and [tool permissions](README.md#tools-and-privacy).
+See the [quickstart](https://github.com/arinborgamer/potato-code#quickstart) and [tool permissions](https://github.com/arinborgamer/potato-code#tools-and-privacy).
