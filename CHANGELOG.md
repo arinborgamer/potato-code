@@ -2,7 +2,7 @@
 
 ## 1.0.0
 
-First public release candidate. The version change from 0.3.3 keeps the same commands, provider settings and JSONL session format. No migration is needed from 0.3.3.
+First public release, licensed under the [MIT License](LICENSE). A pixel potato joins the welcome panel in wide color terminals. The commands, provider settings and JSONL session format carry over from 0.3.3 without migration.
 
 - Run local Ollama models or connect to Anthropic, OpenAI, NVIDIA NIM, Groq, OpenRouter and custom APIs.
 - Review proposed file edits, approve shell commands and revoke standing approvals with `/permissions reset`.

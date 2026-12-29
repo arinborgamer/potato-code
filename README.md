@@ -1,16 +1,18 @@
+![Potato Code — a sprouting pixel potato wearing sunglasses and coding on a laptop](docs/banner.png)
+
 # Potato Code
 
-**A 1.89 MiB terminal coding agent for Windows with local Ollama support.**
+**A 1.90 MiB terminal coding agent for Windows with local Ollama support.**
 
 Run a local model with Ollama, review a diff before it touches your files, then type `/stop` to unload the model without losing your conversation. On Windows, closing the terminal with **X** also requests an unload.
 
 The size covers the native Windows x64 client. Model weights and external tools are separate. Written in [Blood](https://github.com/anomalyco/blood), the client runs without Node.js, Python or a database server.
 
-[Quickstart](#quickstart) · [Commands](#commands) · [Providers](#providers) · [Build from source](#build-from-source) · [Contribute](CONTRIBUTING.md)
+[Download v1.0.0](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.0) · [Quickstart](#quickstart) · [Commands](#commands) · [Providers](#providers) · [Build from source](#build-from-source) · [MIT license](LICENSE)
 
-![Potato Code shows a port change from 3000 to 8080 and waits for approval](docs/approval.svg)
+![Potato Code shows a port change from 3000 to 8080 and waits for approval](docs/approval.png)
 
-*Terminal capture with a scripted local provider, restyled for readability. The project path is shortened. The file stays unchanged until approval.*
+*Terminal capture with a scripted local provider, restyled for readability. The project path is shortened. The file stays unchanged until approval.* [Watch the recorded demo](https://github.com/arinborgamer/potato-code/releases/download/v1.0.0/potato-code-demo.mp4)
 
 ## What’s in v1.0.0
 
@@ -293,7 +295,7 @@ blood --frozen build --release --opt z --lto full -o potato-code
 
 Run `pwsh -NoProfile -File ./tests/smoke.ps1 -Binary ./potato-code.exe` on Windows or substitute `./potato-code` on Unix. The [test suite](tests) uses `std.sys.MemFs`, captured I/O and injected layers. CLI checks use loopback SSE and JSON fixtures, a disposable Git worktree and a local MCP subprocess. They need no provider account. Run `pwsh -NoProfile -File ./tests/launcher.ps1` on Windows to check argument boundaries in a directory with spaces.
 
-The v1.0.0 Windows executable is **1.89 MiB**. Both builds passed **97/97** tests. The extracted Windows release passed **47/47** CLI checks, including forced process termination. The launcher also passed its separate path quoting test.
+The v1.0.0 Windows executable is **1.90 MiB**. Both builds passed **97/97** tests. The extracted Windows release passed **47/47** CLI checks, including forced process termination. The launcher also passed its separate path quoting test.
 
 The v0.3.2 Windows build passed **95/95** tests in both development and release modes. Live Ollama checks confirmed that `/stop` freed the model, the next prompt reloaded it, and `/quit` unloaded it again.
 

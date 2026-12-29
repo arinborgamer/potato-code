@@ -13,6 +13,9 @@ test "Welcome and input boxes measure terminal cells and keep controls out of mo
         assert wide.contains(part)
     }
     assert !wide.contains("\x1b") && !wide.contains("origin/main")
+    assert welcome(ui, cfg, 82, true).contains("▀█▄█▀")
+    assert !welcome(ui, cfg, 71, true).contains("▀█▄█▀")
+    assert !wide.contains("▀█▄█▀")
     let widths: Vec<u64> = [28, 44, 72, 104]
     for width in widths {
         let box = welcome(ui, cfg, width, false)

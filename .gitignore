@@ -24,3 +24,4 @@ Thumbs.db
 *.o
 *.obj
 /potato_code
+/dist/*.mp4

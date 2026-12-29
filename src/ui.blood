@@ -265,31 +265,47 @@ priv fn welcome(ui: Console, cfg: Config, cols: u64, color: bool) -> str {
     let provider = provider_name(cfg.provider)
     // Long provider names can consume the entire value column on a narrow
     // console. Split the row before subtracting the provider's width.
-    let available = width - 12
+    let logo = color && width >= 72
+    let inset: u64 = if logo { 14 } else { 0 }
+    let body = width - inset
+    let available = body - 12
     if available >= provider.len() + 11 {
         let short_model = fit_label(model, available - provider.len() - 3)
-        out.push(box_line("Model", "$short_model · $provider", width, color))
+        out.push(box_line("Model", "$short_model · $provider", body, color))
     } else {
         out.push(box_line("Model", fit_label(model, available), width, color))
         out.push(box_line("API", fit_label(provider, available), width, color))
     }
     let repo = std.path.join(ui.project.root, ui.project.prefix)
-    out.push(box_line("Repo", fit_label(visible(repo, false), width - 12), width, color))
-    out.push(box_line("Branch", git_branch(ui.project.git), width, color))
+    out.push(box_line("Repo", fit_label(visible(repo, false), available), body, color))
+    out.push(box_line("Branch", git_branch(ui.project.git), body, color))
     let agents = "AGENTS.md ${ui.loaded.agents}"
     let memory = "MEMORY.md ${ui.loaded.memory}"
     let skills = "Skills ${ui.skills.len()}"
     let counts = "$agents  ·  $memory  ·  $skills"
-    if counts.str_width() + 12 <= width {
-        out.push(box_line("Loaded", counts, width, color))
+    if counts.str_width() + 12 <= body {
+        out.push(box_line("Loaded", counts, body, color))
     } else {
-        out.push(box_line("Loaded", agents, width, color))
-        out.push(box_line("", memory, width, color))
-        out.push(box_line("", skills, width, color))
+        out.push(box_line("Loaded", agents, body, color))
+        out.push(box_line("", memory, body, color))
+        out.push(box_line("", skills, body, color))
     }
     out.push(paint(color, EDGE, "╰${std.text.repeat("─", width - 2)}╯"))
     out.push("\n")
-    out
+    if !logo { return out }
+    let pixels: Vec<str> = ["    ▀█▄█▀", "  ▄██████▄", " ██▀▀█▀▀██", "  ▀█▄▄██▀"]
+    let result = ""
+    let i: u64 = 0
+    let edge = paint(true, EDGE, "│")
+    for row in out.lines_views() {
+        if i > 0 && row.starts_with(edge) {
+            let shade = if i == 1 { "1;32" } else { "1;33" }
+            let sprite = if i <= pixels.len() { cells(pixels[i - 1], inset - 1) } else { cells("", inset - 1) }
+            result.push("$edge ${paint(true, shade, sprite)}${row[edge.len()..]}\n")
+        } else { result.push("$row\n") }
+        i += 1
+    }
+    result
 }
 
 priv fn fit_label(text: str, size: u64) -> str { ui.tokens.fit(text, size, .Middle) }
