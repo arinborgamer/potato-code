@@ -1,4 +1,17 @@
 .blood/
+.env
+.env.*
+!.env.example
+POTATO.local.md
+potato.mcp.json
+.potato-code/
+.DS_Store
+Thumbs.db
+*.log
+/staging/
+/release/
+/dist/*.tar.gz
+/potato-code
 /dist/potato-code-*.zip
 /dist/SHA256SUMS.txt
 /dist/SHA256SUMS-v*.txt
