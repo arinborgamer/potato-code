@@ -145,6 +145,22 @@ priv fn list_dir(mut found: Listing, mut rules: walk.Ignore, dir: str, base: str
     rules.rewind(mark)
 }
 
+// Grep and Glob need the same rules when a search starts below the root.
+priv fn directory_base(mut rules: walk.Ignore, start: str) -> Option<str>
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let cwd = std.path.resolve(".")?
+    let root = repo_root(cwd)
+    let sub = std.path.relative_in(std.path.host_flavor(), root, std.path.resolve(start)?).replace("\\", "/")
+    let base = ""
+    for part in sub.split("/") {
+        if part.is_empty() || part == "." { continue }
+        add_ignores(mut rules, std.path.join(root, base), base)?
+        base = std.path.join(base, part)
+        if rules.ignored(base, .Dir) { return .None }
+    }
+    .Some(base)
+}
+
 priv fn listing(pattern: str, raw: str, tree: bool) -> str
     needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     if pattern.is_empty() || pattern.len() > 512 || pattern.contains("\0") || pattern.starts_with("!") {
@@ -152,17 +168,8 @@ priv fn listing(pattern: str, raw: str, tree: bool) -> str
     }
     let start = local_path(raw, false)?
     if !(std.sys.Fs.stat(start)?.kind is .Dir) { fail Problem { message: "Expected a directory." } }
-    let cwd = std.path.resolve(".")?
-    let root = repo_root(cwd)
-    let sub = std.path.relative_in(std.path.host_flavor(), root, std.path.resolve(start)?).replace("\\", "/")
-    let base = ""
     let rules = walk.Ignore.empty()
-    for part in sub.split("/") {
-        if part.is_empty() || part == "." { continue }
-        add_ignores(mut rules, std.path.join(root, base), base)?
-        base = std.path.join(base, part)
-        if rules.ignored(base, .Dir) { return "No matches." }
-    }
+    let .Some(base) = directory_base(mut rules, start)? else { return "No matches." }
     let found = Listing { pattern: walk.Glob.parse(pattern), tree }
     list_dir(mut found, mut rules, start, base, "", 0)?
     found.paths.sort()

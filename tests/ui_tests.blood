@@ -26,6 +26,19 @@ test "Welcome and input boxes measure terminal cells and keep controls out of mo
     assert !clean.contains("\x1b") && clean.contains("bad<27>[2J\\nname")
 }
 
+test "A long provider name never overflows the narrow welcome box" {
+    let ui = console()
+    for provider in [Provider.CustomMessages, Provider.OpenRouter, Provider.Anthropic, Provider.Nvidia] {
+        let cfg = demo_config(provider)
+        cfg.model = "garden-模型"
+        for width in 20..52 {
+            let banner = welcome(ui, cfg, width, false)
+            if width >= 24 { assert banner.contains("Model") && banner.contains("gar") }
+            for row in banner.lines_views() { assert row.str_width() <= width }
+        }
+    }
+}
+
 test "The inline editor supports navigation, history, Unicode and bracketed paste" {
     let recall: Vec<str> = ["older", "newest"]
     let editor = new_editor(recall)

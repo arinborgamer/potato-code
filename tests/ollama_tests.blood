@@ -27,6 +27,12 @@ test "Local Ollama selection skips cloud tags, embedding models and unsafe label
     }
 }
 
+test "Local discovery distinguishes text-only chat from embedding and tool models" {
+    let plain = r#"{"capabilities":["completion"]}"#
+    assert !supports_model(plain, true)? && supports_model(plain, false)?
+    assert !supports_model(r#"{"capabilities":["embedding"]}"#, false)?
+}
+
 test "Ollama defaults stay usable when the local catalog is unavailable" {
     provide { LocalModels.Down, std.sys.Env.Test } {
         let opts = cli.parse<Options>(["--provider", "ollama"])?

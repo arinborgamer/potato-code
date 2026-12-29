@@ -54,13 +54,16 @@ test "Malformed custom endpoints and conflicting flags fail before requests" {
     provide { std.sys.Env.Test } {
         for line in ["--endpoint http://example.net/chat", "--endpoint https://key@host.example/serve",
             "--endpoint https://host.example/serve?token=value", "--base-url https://example.test --endpoint https://example.test/v2",
-            "--api-format unsupported", "--auth weird", "--endpoint ftp://localhost"] {
+            "--api-format unsupported", "--auth weird", "--endpoint ftp://localhost",
+            "--endpoint http://localhost:0/submit", "--base-url https://example.net:65536/v1"] {
             let args = "--provider custom --model example $line".split(" ")
             let opts = cli.parse<Options>(args)?
             assert (try configure(opts)).is_err()
         }
         let opts = cli.parse<Options>(["--provider", "ollama", "--auth", "bearer"])?
         assert (try configure(opts)).is_err()
+        let flags = cli.parse<Options>(["--provider", "ollama", "--color", "--no-color"])?
+        assert (try configure(flags)).is_err()
     }
 }
 

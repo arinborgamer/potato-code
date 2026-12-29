@@ -77,6 +77,9 @@ priv fn turn(mut ui: Console, mut cfg: Config, mut history: Vec<str>, prompt: st
         let reply = try {
             auto_compact(mut ui, mut cfg, mut history)?
             let answer = LlmClient.complete(cfg, history)?
+            if !cfg.tools && (!answer.calls.is_empty() || answer.stop_reason == "tool_use") {
+                fail Problem { message: "Provider requested a tool in --no-tools mode. No tool was run." }
+            }
             if answer.stop_reason == "tool_use" {
                 if answer.calls.is_empty() { fail Problem { message: "Provider requested tools without arguments." } }
             } else if answer.text.trim().is_empty() {

@@ -126,6 +126,20 @@ test "Invalid empty replies cannot leak an unanswered prompt into the next turn"
     }
 }
 
+test "No-tools mode excludes schemas and refuses unsolicited calls before dispatch" {
+    provide { OfflineTools, LlmClient.Script } {
+        let ui = console()
+        let history: Vec<str> = []
+        let cfg = demo_config(.Custom)
+        let before = estimate(cfg, history)
+        cfg.tools = false
+        assert estimate(cfg, history) < before
+        assert !one_object(request_body(cfg, [user_message("chat")]))?.opt_field("tools")?.is_some()
+        assert (try turn(mut ui, mut cfg, mut history, "chat")).is_err()
+        assert history.is_empty() && std.sys.Stdio.Capture.stdout_text()?.is_empty()
+    }
+}
+
 test "A runaway model cannot exceed the per-turn round budget" {
     provide { OfflineTools, LlmClient.Repeats } {
         let ui = console()

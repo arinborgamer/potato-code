@@ -7,6 +7,7 @@ priv struct Config {
     key: str = ""
     auth: str = ""
     stream: bool = true
+    tools: bool = true
     local: bool = false
     system: str = INSTRUCTIONS
     window: u64 = 128_000
@@ -69,7 +70,7 @@ priv fn schemas(provider: Provider) -> str {
 
 priv fn request_body(cfg: Config, history: Vec<str>) -> str {
     let body = "{\"model\":${quote(cfg.model)},\"stream\":${cfg.stream},"
-    if !cfg.summarizing {
+    if !cfg.summarizing && cfg.tools {
         body.push("\"tools\":[${schemas(cfg.provider)}")
         if !cfg.mcp_schemas.is_empty() { body.push(",${cfg.mcp_schemas}") }
         body.push("],")
@@ -412,7 +413,10 @@ priv fn curl_request(cfg: Config, history: Vec<str>) -> Reply
     }
     if code < 200 || code > 299 { fail Problem { message: "Missing HTTP success status." } }
     if !cfg.stream {
-        let reply = json_reply(cfg.provider, std.text.from_utf8_lossy(state.document))?
+        let raw = state.document.to_str() catch {
+            std.Malformed { .. } => fail Problem { message: "The provider returned invalid UTF-8 JSON." }
+        }
+        let reply = json_reply(cfg.provider, raw)?
         if !cfg.summarizing && !reply.text.is_empty() { stream_text(reply.text)? }
         return reply
     }

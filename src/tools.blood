@@ -244,6 +244,39 @@ priv fn scan_file(mut search: Search, matcher: regex.Matcher, path: str, text: s
     }
 }
 
+priv fn grep_directory(mut search: Search, matcher: regex.Matcher, mut rules: walk.Ignore,
+    dir: str, base: str, depth: u64) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let mark = rules.mark()
+    add_ignores(mut rules, dir, base)?
+    let entries = std.sys.Fs.list(dir)?
+    for entry in entries {
+        search.visits += 1
+        if search.visits > 4096 || search.bytes >= 32_000_000 || depth >= 64 {
+            search.cut = true
+            break
+        }
+        let name = entry.name
+        if forbidden_leaf(name) || name == ".blood" || name == "node_modules"
+            || name == "target" || name == ".venv" { continue }
+        let key = std.path.join(base, name)
+        let path = std.path.join(dir, name)
+        if entry.kind is .Dir {
+            if rules.ignored(key, .Dir) { continue }
+            grep_directory(mut search, matcher, mut rules, path, key, depth + 1)?
+        } else if entry.kind is .File && !rules.ignored(key, .File) {
+            let text = file_text(path) catch {
+                Problem { .. } | std.sys.IoError { .. } => {
+                    search.skipped += 1
+                    continue
+                }
+            }
+            scan_file(mut search, matcher, path, text)
+        }
+        if search.cut { break }
+    }
+    rules.rewind(mark)
+}
+
 priv fn grep(pattern: str, raw: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     if pattern.is_empty() || pattern.len() > 1024 { fail Problem { message: "Expected a pattern of 1–1024 bytes." } }
     let matcher = regex.Matcher.compile(pattern, regex.CompileOptions {}) catch {
@@ -255,32 +288,9 @@ priv fn grep(pattern: str, raw: str) -> str needs { std.sys.Fs } fails { Problem
         let text = file_text(root)?
         scan_file(mut search, matcher, root, text)
     } else {
-        let todo: Vec<str> = [root.clone()]
-        while !todo.is_empty() && !search.cut {
-            let dir = todo.pop() ?? "."
-            let entries = std.sys.Fs.list(dir)?
-            for entry in entries {
-                search.visits += 1
-                if search.visits > 4096 || search.bytes >= 32_000_000 {
-                    search.cut = true
-                    break
-                }
-                if forbidden_leaf(entry.name) || entry.name == ".blood" || entry.name == "node_modules"
-                    || entry.name == "target" || entry.name == ".venv" { continue }
-                let path = std.path.join(dir, entry.name)
-                if entry.kind is .Dir {
-                    todo.push(move path)
-                } else if entry.kind is .File {
-                    let text = file_text(path) catch {
-                        Problem { .. } | std.sys.IoError { .. } => {
-                            search.skipped += 1
-                            continue
-                        }
-                    }
-                    scan_file(mut search, matcher, path, text)
-                    if search.cut { break }
-                }
-            }
+        let rules = walk.Ignore.empty()
+        if directory_base(mut rules, root)? is .Some(base) {
+            grep_directory(mut search, matcher, mut rules, root, base, 0)?
         }
     }
     if search.lines.is_empty() { search.lines = "No matches.\n" }

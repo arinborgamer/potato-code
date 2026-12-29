@@ -57,7 +57,15 @@ priv fn capped_memory(text: str) -> str {
 }
 
 priv fn read_memory(project: Project) -> str needs { std.sys.Fs } fails { Problem } {
-    let path = std.path.join(memory_dir(project)?, "MEMORY.md")
+    let dir = memory_dir(project)?
+    for part in [project.home.clone(), std.path.join(project.home, "memory"), dir.clone()] {
+        let info = std.sys.Fs.lstat(part) catch {
+            std.sys.IoError { kind: .NotFound, .. } => return ""
+            std.sys.IoError { .. } => fail Problem { message: "Cannot inspect repository memory." }
+        }
+        if !(info.kind is .Dir) { fail Problem { message: "Expected a memory directory without links." } }
+    }
+    let path = std.path.join(dir, "MEMORY.md")
     let body = file_text(path) catch {
         std.sys.IoError { kind: .NotFound, .. } => return ""
         std.sys.IoError { .. } => fail Problem { message: "Cannot read repository memory." }

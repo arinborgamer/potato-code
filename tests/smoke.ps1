@@ -346,18 +346,51 @@ function Test-CustomJson([string]$Format) {
     }
 }
 
+function Test-ChatOnly {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $url = 'http://127.0.0.1:' + $listener.LocalEndpoint.Port
+    $opts = @('--provider','custom','--base-url',$url,'--model','local-chat','--no-tools')
+    [IO.File]::WriteAllText($note, 'original', $utf8)
+    $client = Start-Client $opts @('/model','hello','second','y','/quit')
+    $req = $null
+    try {
+        $req = Receive-Request $listener $client
+        Confirm-Result ($req.Body.PSObject.Properties.Name -notcontains 'tools') 'tools advertised during chat-only session'
+        Start-Response $req
+        Send-Text $req $false 'hello back'
+        Complete-Response $req $false $false
+        $req = Receive-Request $listener $client
+        Start-Response $req
+        Send-Call $req $false 0 EditFile @{path='test file.txt';old_str='original';new_str='unexpected'}
+        Complete-Response $req $false $true
+        $r = Read-Result $client
+        Confirm-Result ($r.Code -eq 1 -and $r.ErrorText.Contains('--no-tools')) 'unexpected tool request was accepted'
+        Confirm-Result ($r.Text.Contains('hello back') -and $r.Text.Contains('custom / local-chat. Switch')) 'chat-only failed'
+        Confirm-Result (!$r.Text.Contains('[y/n/always]') -and [IO.File]::ReadAllText($note) -ceq 'original') 'chat-only reached an approval or touched a file'
+        Write-Host 'PASS  chat-only model, schema omission and rejection of unsolicited tools'
+    } finally {
+        if ($req) { $req.Socket.Dispose() }
+        $listener.Stop()
+        Stop-Client $client
+    }
+}
+
 function Test-BrokenResponse([string]$Failure) {
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $listener.Start()
     $url = 'http://127.0.0.1:' + $listener.LocalEndpoint.Port
     [IO.File]::WriteAllText($note, 'untouched', $utf8)
-    $client = Start-Client @('--base-url', $url) @('test', 'always', '/quit')
+    $opts = @('--base-url', $url)
+    if ($Failure -eq '404') { $opts += @('--provider','ollama','--model','not-installed') }
+    if ($Failure -eq '429') { $opts += @('--provider','nvidia','--no-stream') }
+    $client = Start-Client $opts @('test', 'always', '/quit')
     $req = $null
     try {
         $req = Receive-Request $listener $client
-        if ($Failure -eq '401') {
-            Send-Bytes $req.Stream "HTTP/1.1 401 Unauthorized`r`nContent-Length: 0`r`nConnection: close`r`n`r`n"
-            $expected = 'HTTP 401'
+        if ($Failure -in '401','404','429') {
+            Send-Bytes $req.Stream "HTTP/1.1 $Failure Error`r`nContent-Length: 0`r`nConnection: close`r`n`r`n"
+            $expected = "HTTP $Failure"
         } else {
             Start-Response $req
             Send-Call $req $true 0 EditFile @{path='test file.txt';old_str='untouched';new_str='oops'}
@@ -367,6 +400,8 @@ function Test-BrokenResponse([string]$Failure) {
         $req.Socket.Dispose()
         $r = Read-Result $client
         Confirm-Result ($r.Code -eq 1 -and $r.ErrorText.Contains($expected)) "expected $expected, got $($r.ErrorText)"
+        if ($Failure -eq '404') { Confirm-Result ($r.ErrorText.Contains('ollama list') -and $r.ErrorText.Contains('not-installed')) 'no model recovery hint' }
+        if ($Failure -eq '429') { Confirm-Result ($r.ErrorText.Contains('quota')) 'no quota hint' }
         Confirm-Result ([IO.File]::ReadAllText($note) -ceq 'untouched') 'incomplete stream applied an edit'
         Write-Host "PASS  $Failure  no actions after failure"
     } finally {
@@ -639,6 +674,8 @@ try {
     Test-Invocation @('--provider','custom') 2 'CUSTOM_BASE_URL'
     Test-Invocation @('--provider','custom','--endpoint','http://localhost:8000/v2/generate') 2 '--model'
     Test-Invocation @('--provider','custom','--model','a','--base-url','http://untrusted.local') 2 'Use HTTPS'
+    Test-Invocation @('--provider','custom','--model','a','--endpoint','http://localhost:0') 2 'API port'
+    Test-Invocation @('--provider','ollama','--color','--no-color') 2 'either --color or --no-color'
     Test-Invocation @('--provider','ollama') 0 'NVIDIA_API_KEY' @('/providers','/quit')
     Test-Invocation @('--provider','ollama','--context-window','512') 2 'Choose --context-window'
     Test-Invocation @('--provider','ollama','--resume','--session','x') 2 'either --resume'
@@ -655,8 +692,11 @@ try {
     Test-Conversation custom-anthropic $true
     Test-CustomJson openai
     Test-CustomJson anthropic
+    Test-ChatOnly
     Test-Conversation anthropic $false
     Test-BrokenResponse '401'
+    Test-BrokenResponse '404'
+    Test-BrokenResponse '429'
     Test-BrokenResponse 'truncated stream'
     Test-Context
     Test-AutoCompact

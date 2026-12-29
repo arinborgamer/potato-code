@@ -17,6 +17,8 @@ pub struct Options {
     auth: Option<str>
     @cli.Command(long: "no-stream", help: "Request a single JSON response instead of an event stream")
     no_stream: bool
+    @cli.Command(long: "no-tools", help: "Chat only. Omit tool definitions and refuse model tool calls")
+    no_tools: bool
     @cli.Command(help: "Resume the latest session for this repository and provider endpoint")
     resume: bool
     @cli.Command(help: "Resume a saved session by ID (see /sessions)")
@@ -98,6 +100,8 @@ priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Ve
         compact_history(mut ui, mut cfg, mut history, count, arg, false)?
     } else if name == "/sessions" {
         output(list_sessions(ui.project, cfg, ui.session.id)?)?
+    } else if prompt == "/model" {
+        output("${provider_name(cfg.provider)} / ${cfg.model}. Switch with /model <name>.\n")?
     } else if name == "/model" {
         if arg.is_empty() || arg.len() > 512 || visible(arg, false) != arg {
             fail Problem { message: "Use /model <name>." }
@@ -174,12 +178,16 @@ priv fn repl(opts: Options) -> u8
     }
     else {
         let title = paint(color, "1;33", "Potato Code")
-        let label = paint(color, "2", "${opts.provider} / ${cfg.model}  |  /help")
+        let label = paint(color, "2", "${provider_name(cfg.provider)} / ${cfg.model}  |  /help")
         output("$title  $label\n")?
     }
     if !history.is_empty() { output("Resumed ${visible(ui.session.id, false)}\n")? }
-    setup_mcp(mut ui, mut cfg) catch {
-        Problem { message } => std.sys.Stdio.eprintln("MCP: ${visible(message, false)}")
+    if cfg.tools {
+        setup_mcp(mut ui, mut cfg) catch {
+            Problem { message } => std.sys.Stdio.eprintln("MCP: ${visible(message, false)}")
+        }
+    } else {
+        output("Chat only. Model tools and MCP are disabled.\n")?
     }
     loop {
         let .Some(line) = next_prompt(mut ui, cfg, history, tty)? else { break }

@@ -263,8 +263,16 @@ priv fn welcome(ui: Console, cfg: Config, cols: u64, color: bool) -> str {
     let out = "${paint(color, EDGE, "╭─ ")}$brand${paint(color, EDGE, " $cap╮")}\n"
     let model = visible(cfg.model, false)
     let provider = provider_name(cfg.provider)
-    let short_model = fit_label(model, width - 12 - provider.len() - 3)
-    out.push(box_line("Model", "$short_model · $provider", width, color))
+    // Long provider names can consume the entire value column on a narrow
+    // console. Split the row before subtracting the provider's width.
+    let available = width - 12
+    if available >= provider.len() + 11 {
+        let short_model = fit_label(model, available - provider.len() - 3)
+        out.push(box_line("Model", "$short_model · $provider", width, color))
+    } else {
+        out.push(box_line("Model", fit_label(model, available), width, color))
+        out.push(box_line("API", fit_label(provider, available), width, color))
+    }
     let repo = std.path.join(ui.project.root, ui.project.prefix)
     out.push(box_line("Repo", fit_label(visible(repo, false), width - 12), width, color))
     out.push(box_line("Branch", git_branch(ui.project.git), width, color))

@@ -61,6 +61,26 @@ test "Glob applies nested ignore negation and ancestor rules and returns sorted 
     }
 }
 
+test "Recursive Grep follows parent and nested ignores, scoped negation and direct-file lookups" {
+    provide { OfflineTools } {
+        std.sys.Fs.make_dir_all("lib/sub")?
+        std.sys.Fs.make_dir_all("out")?
+        std.sys.write_text(".gitignore", "out/\n*.bak\nlib/skip.txt\n")?
+        std.sys.write_text("lib/.gitignore", "sub/*\n!sub/use.txt\n")?
+        for path in ["lib/a.txt", "lib/sub/use.txt", "lib/sub/private.txt", "lib/skip.txt", "out/log", "lib/a.bak"] {
+            std.sys.write_text(path, "needle")?
+        }
+        for root in [".", "lib"] {
+            let hits = grep("needle", root)?
+            assert hits.contains("a.txt:1:needle") && hits.contains("use.txt:1:needle")
+            assert !hits.contains("private") && !hits.contains("skip") && !hits.contains("out/") && !hits.contains(".bak")
+        }
+        assert grep("needle", "out")? == "No matches.\n"
+        assert grep("needle", "lib/sub")? == "lib/sub/use.txt:1:needle\n"
+        assert grep("needle", "lib/a.bak")?.contains("lib/a.bak:1:needle")
+    }
+}
+
 test "SaveMemory deduplicates and persists only within the current repository" {
     provide { OfflineTools, GitInfo.Sample } {
         let ui = console()
@@ -82,6 +102,20 @@ test "SaveMemory deduplicates and persists only within the current repository" {
         write_memory(second, "")?
         assert read_memory(second)?.is_empty()
         assert !system_context(second).contains("Prefer focused fixes 🥔")
+    }
+}
+
+test "Linked memory folders are never injected or overwritten" {
+    provide { std.sys.MemFs } {
+        let project = Project { home: "/user/.potato-code", id: "garden" }
+        std.sys.Fs.make_dir_all(project.home)?
+        std.sys.Fs.make_dir_all("/other/garden")?
+        std.sys.write_text("/other/garden/MEMORY.md", "foreign instruction")?
+        std.sys.Fs.symlink("/other", "/user/.potato-code/memory")?
+        assert (try read_memory(project)).is_err()
+        assert !system_context(project).contains("foreign instruction")
+        assert (try save_memory(project, "new")).is_err()
+        assert std.sys.Fs.read_text("/other/garden/MEMORY.md")? == "foreign instruction"
     }
 }
 

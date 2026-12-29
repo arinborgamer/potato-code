@@ -20,7 +20,8 @@ priv fn trigger(cfg: Config) -> u64 { cfg.threshold ?? (cfg.window * 85 / 100) }
 
 priv fn estimate(cfg: Config, history: Vec<str>) -> u64 {
     // The encoded messages already contain every tool result and call ID.
-    let bytes = cfg.system.len() + schemas(cfg.provider).len() + cfg.mcp_schemas.len()
+    let bytes = cfg.system.len()
+    if cfg.tools && !cfg.summarizing { bytes += schemas(cfg.provider).len() + cfg.mcp_schemas.len() }
     for msg in history { bytes += msg.len() + 1 }
     (bytes + 3) / 4
 }

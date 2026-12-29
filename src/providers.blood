@@ -75,6 +75,9 @@ priv fn endpoint_for(base: str, provider: Provider, exact: bool) -> (str, bool) 
     let url = std.url.parse(base) catch {
         std.Malformed { .. } => fail Problem { message: "Invalid API URL." }
     }
+    if url.port is .Some(0) {
+        fail Problem { message: "Choose an API port from 1 to 65535." }
+    }
     let host = url.host.ascii_lower_str()
     let local = host == "127.0.0.1" || host == "[::1]" || host == "localhost"
     if (!local && url.scheme != "https") || !url.userinfo.is_empty() || url.query.is_some()
@@ -110,6 +113,7 @@ priv fn key_for(provider: Provider, name: str, local: bool, auth: str) -> str ne
 }
 
 priv fn configure(opts: Options) -> Config needs { std.sys.Env } fails { Problem } {
+    if opts.no_color && opts.color { fail Problem { message: "Use either --color or --no-color." } }
     let provider = provider_for(opts)?
     let preset = preset_for(provider)
     if opts.endpoint.is_some() && opts.base_url.is_some() {
@@ -132,5 +136,5 @@ priv fn configure(opts: Options) -> Config needs { std.sys.Env } fails { Problem
     let key = key_for(provider, preset.key_name, target.1, auth)?
     let window = window_for(opts, provider, model)?
     Config { provider, model, endpoint: target.0.clone(), key, auth: auth.clone(), window,
-        stream: !opts.no_stream, local: target.1 }
+        stream: !opts.no_stream, tools: !opts.no_tools, local: target.1 }
 }
