@@ -1,8 +1,8 @@
 {
-  "sampled_utc": "2026-12-30T04:23:56.9838392Z",
+  "sampled_utc": "2026-12-30T04:41:33.4457437Z",
   "binary": "potato-code.exe",
   "version": "1.0.1",
-  "sha256": "497432675ddc8827058274b3ef3770e161a606a99bc302f6471b018f600aa7c2",
+  "sha256": "c2b8fac97cd0ed20cadca9e4d4e2049813e104239fd725d49e962fac8af6d698",
   "size_bytes": 1990656,
   "platform": "Windows 26H2, build 26300.10248, X64",
   "cpu": "Intel(R) Core(TM) i5-9300H CPU @ 2.40GHz",
@@ -10,269 +10,269 @@
   "methodology": "Fresh process from Start through WaitForExit. Isolated empty workspace and profile, redirected output, no cache flush. PeakWorkingSetSize of the launched process from its retained handle.",
   "interleaved": true,
   "runs": 51,
-  "first_ms": 44.6771,
-  "median_ms": 45.3761,
-  "p95_ms": 75.4988,
-  "max_peak_working_set_bytes": 5173248,
+  "first_ms": 60.966,
+  "median_ms": 36.3709,
+  "p95_ms": 83.0101,
+  "max_peak_working_set_bytes": 5152768,
   "samples": [
     {
       "run": 1,
-      "elapsed_ms": 44.6771,
-      "peak_working_set_bytes": 5160960
+      "elapsed_ms": 60.966,
+      "peak_working_set_bytes": 5124096
     },
     {
       "run": 2,
-      "elapsed_ms": 46.9804,
-      "peak_working_set_bytes": 5160960
+      "elapsed_ms": 54.2081,
+      "peak_working_set_bytes": 5132288
     },
     {
       "run": 3,
-      "elapsed_ms": 40.7795,
-      "peak_working_set_bytes": 5160960
+      "elapsed_ms": 44.4178,
+      "peak_working_set_bytes": 5132288
     },
     {
       "run": 4,
-      "elapsed_ms": 58.2846,
-      "peak_working_set_bytes": 5160960
+      "elapsed_ms": 29.0887,
+      "peak_working_set_bytes": 5128192
     },
     {
       "run": 5,
-      "elapsed_ms": 35.4311,
-      "peak_working_set_bytes": 5156864
+      "elapsed_ms": 24.8008,
+      "peak_working_set_bytes": 5136384
     },
     {
       "run": 6,
-      "elapsed_ms": 42.3796,
-      "peak_working_set_bytes": 5156864
+      "elapsed_ms": 32.9993,
+      "peak_working_set_bytes": 5136384
     },
     {
       "run": 7,
-      "elapsed_ms": 49.3626,
-      "peak_working_set_bytes": 5165056
+      "elapsed_ms": 35.9228,
+      "peak_working_set_bytes": 5128192
     },
     {
       "run": 8,
-      "elapsed_ms": 86.5457,
-      "peak_working_set_bytes": 5160960
+      "elapsed_ms": 33.4052,
+      "peak_working_set_bytes": 5124096
     },
     {
       "run": 9,
-      "elapsed_ms": 56.0099,
-      "peak_working_set_bytes": 5160960
+      "elapsed_ms": 31.6164,
+      "peak_working_set_bytes": 5136384
     },
     {
       "run": 10,
-      "elapsed_ms": 45.6199,
-      "peak_working_set_bytes": 5160960
+      "elapsed_ms": 36.6219,
+      "peak_working_set_bytes": 5136384
     },
     {
       "run": 11,
-      "elapsed_ms": 40.4852,
-      "peak_working_set_bytes": 5173248
+      "elapsed_ms": 33.1536,
+      "peak_working_set_bytes": 5136384
     },
     {
       "run": 12,
-      "elapsed_ms": 39.5422,
-      "peak_working_set_bytes": 5165056
+      "elapsed_ms": 26.5306,
+      "peak_working_set_bytes": 5136384
     },
     {
       "run": 13,
-      "elapsed_ms": 51.8753,
-      "peak_working_set_bytes": 5160960
+      "elapsed_ms": 41.5022,
+      "peak_working_set_bytes": 5128192
     },
     {
       "run": 14,
-      "elapsed_ms": 69.0766,
-      "peak_working_set_bytes": 5148672
+      "elapsed_ms": 31.8,
+      "peak_working_set_bytes": 5128192
     },
     {
       "run": 15,
-      "elapsed_ms": 69.253,
-      "peak_working_set_bytes": 5160960
+      "elapsed_ms": 36.4151,
+      "peak_working_set_bytes": 5136384
     },
     {
       "run": 16,
-      "elapsed_ms": 114.5385,
-      "peak_working_set_bytes": 5156864
+      "elapsed_ms": 54.3385,
+      "peak_working_set_bytes": 5128192
     },
     {
       "run": 17,
-      "elapsed_ms": 75.4988,
-      "peak_working_set_bytes": 5152768
+      "elapsed_ms": 36.3709,
+      "peak_working_set_bytes": 5132288
     },
     {
       "run": 18,
-      "elapsed_ms": 50.97,
-      "peak_working_set_bytes": 5160960
-    },
-    {
-      "run": 19,
-      "elapsed_ms": 57.0017,
-      "peak_working_set_bytes": 5165056
-    },
-    {
-      "run": 20,
-      "elapsed_ms": 33.8267,
-      "peak_working_set_bytes": 5160960
-    },
-    {
-      "run": 21,
-      "elapsed_ms": 46.9911,
-      "peak_working_set_bytes": 5160960
-    },
-    {
-      "run": 22,
-      "elapsed_ms": 40.3074,
-      "peak_working_set_bytes": 5173248
-    },
-    {
-      "run": 23,
-      "elapsed_ms": 48.0558,
-      "peak_working_set_bytes": 5169152
-    },
-    {
-      "run": 24,
-      "elapsed_ms": 36.8918,
-      "peak_working_set_bytes": 5160960
-    },
-    {
-      "run": 25,
-      "elapsed_ms": 64.5628,
-      "peak_working_set_bytes": 5160960
-    },
-    {
-      "run": 26,
-      "elapsed_ms": 42.6793,
-      "peak_working_set_bytes": 5160960
-    },
-    {
-      "run": 27,
-      "elapsed_ms": 39.6162,
-      "peak_working_set_bytes": 5165056
-    },
-    {
-      "run": 28,
-      "elapsed_ms": 50.2414,
-      "peak_working_set_bytes": 5156864
-    },
-    {
-      "run": 29,
-      "elapsed_ms": 38.9782,
-      "peak_working_set_bytes": 5160960
-    },
-    {
-      "run": 30,
-      "elapsed_ms": 44.2372,
-      "peak_working_set_bytes": 5169152
-    },
-    {
-      "run": 31,
-      "elapsed_ms": 49.5049,
-      "peak_working_set_bytes": 5165056
-    },
-    {
-      "run": 32,
-      "elapsed_ms": 38.7408,
-      "peak_working_set_bytes": 5160960
-    },
-    {
-      "run": 33,
-      "elapsed_ms": 47.6564,
-      "peak_working_set_bytes": 5169152
-    },
-    {
-      "run": 34,
-      "elapsed_ms": 44.8026,
-      "peak_working_set_bytes": 5160960
-    },
-    {
-      "run": 35,
-      "elapsed_ms": 42.5741,
-      "peak_working_set_bytes": 5169152
-    },
-    {
-      "run": 36,
-      "elapsed_ms": 32.0876,
-      "peak_working_set_bytes": 5165056
-    },
-    {
-      "run": 37,
-      "elapsed_ms": 44.2315,
-      "peak_working_set_bytes": 5160960
-    },
-    {
-      "run": 38,
-      "elapsed_ms": 30.3988,
+      "elapsed_ms": 30.7537,
       "peak_working_set_bytes": 5152768
     },
     {
+      "run": 19,
+      "elapsed_ms": 36.4736,
+      "peak_working_set_bytes": 5128192
+    },
+    {
+      "run": 20,
+      "elapsed_ms": 34.7734,
+      "peak_working_set_bytes": 5136384
+    },
+    {
+      "run": 21,
+      "elapsed_ms": 28.5107,
+      "peak_working_set_bytes": 5120000
+    },
+    {
+      "run": 22,
+      "elapsed_ms": 30.6642,
+      "peak_working_set_bytes": 5128192
+    },
+    {
+      "run": 23,
+      "elapsed_ms": 176.8501,
+      "peak_working_set_bytes": 5128192
+    },
+    {
+      "run": 24,
+      "elapsed_ms": 131.48,
+      "peak_working_set_bytes": 5111808
+    },
+    {
+      "run": 25,
+      "elapsed_ms": 70.6822,
+      "peak_working_set_bytes": 5124096
+    },
+    {
+      "run": 26,
+      "elapsed_ms": 70.4459,
+      "peak_working_set_bytes": 5124096
+    },
+    {
+      "run": 27,
+      "elapsed_ms": 49.1371,
+      "peak_working_set_bytes": 5128192
+    },
+    {
+      "run": 28,
+      "elapsed_ms": 60.8593,
+      "peak_working_set_bytes": 5132288
+    },
+    {
+      "run": 29,
+      "elapsed_ms": 57.8072,
+      "peak_working_set_bytes": 5128192
+    },
+    {
+      "run": 30,
+      "elapsed_ms": 83.0101,
+      "peak_working_set_bytes": 5128192
+    },
+    {
+      "run": 31,
+      "elapsed_ms": 74.5305,
+      "peak_working_set_bytes": 5132288
+    },
+    {
+      "run": 32,
+      "elapsed_ms": 28.1235,
+      "peak_working_set_bytes": 5128192
+    },
+    {
+      "run": 33,
+      "elapsed_ms": 42.6537,
+      "peak_working_set_bytes": 5128192
+    },
+    {
+      "run": 34,
+      "elapsed_ms": 38.6659,
+      "peak_working_set_bytes": 5124096
+    },
+    {
+      "run": 35,
+      "elapsed_ms": 33.214,
+      "peak_working_set_bytes": 5136384
+    },
+    {
+      "run": 36,
+      "elapsed_ms": 27.3817,
+      "peak_working_set_bytes": 5144576
+    },
+    {
+      "run": 37,
+      "elapsed_ms": 40.2295,
+      "peak_working_set_bytes": 5124096
+    },
+    {
+      "run": 38,
+      "elapsed_ms": 30.0397,
+      "peak_working_set_bytes": 5144576
+    },
+    {
       "run": 39,
-      "elapsed_ms": 43.6232,
-      "peak_working_set_bytes": 5160960
+      "elapsed_ms": 30.0346,
+      "peak_working_set_bytes": 5128192
     },
     {
       "run": 40,
-      "elapsed_ms": 38.6635,
-      "peak_working_set_bytes": 5160960
+      "elapsed_ms": 34.1142,
+      "peak_working_set_bytes": 5124096
     },
     {
       "run": 41,
-      "elapsed_ms": 45.3761,
-      "peak_working_set_bytes": 5160960
+      "elapsed_ms": 33.8699,
+      "peak_working_set_bytes": 5128192
     },
     {
       "run": 42,
-      "elapsed_ms": 46.3434,
-      "peak_working_set_bytes": 5160960
+      "elapsed_ms": 37.8683,
+      "peak_working_set_bytes": 5128192
     },
     {
       "run": 43,
-      "elapsed_ms": 48.6493,
-      "peak_working_set_bytes": 5160960
+      "elapsed_ms": 36.586,
+      "peak_working_set_bytes": 5128192
     },
     {
       "run": 44,
-      "elapsed_ms": 50.6464,
-      "peak_working_set_bytes": 5173248
+      "elapsed_ms": 43.7739,
+      "peak_working_set_bytes": 5136384
     },
     {
       "run": 45,
-      "elapsed_ms": 47.1095,
-      "peak_working_set_bytes": 5160960
+      "elapsed_ms": 50.8811,
+      "peak_working_set_bytes": 5132288
     },
     {
       "run": 46,
-      "elapsed_ms": 48.0837,
-      "peak_working_set_bytes": 5169152
+      "elapsed_ms": 45.1942,
+      "peak_working_set_bytes": 5136384
     },
     {
       "run": 47,
-      "elapsed_ms": 31.2787,
-      "peak_working_set_bytes": 5160960
+      "elapsed_ms": 33.0012,
+      "peak_working_set_bytes": 5140480
     },
     {
       "run": 48,
-      "elapsed_ms": 44.6245,
-      "peak_working_set_bytes": 5160960
+      "elapsed_ms": 30.7198,
+      "peak_working_set_bytes": 5140480
     },
     {
       "run": 49,
-      "elapsed_ms": 52.6922,
-      "peak_working_set_bytes": 5160960
+      "elapsed_ms": 35.6512,
+      "peak_working_set_bytes": 5136384
     },
     {
       "run": 50,
-      "elapsed_ms": 35.1953,
-      "peak_working_set_bytes": 5165056
+      "elapsed_ms": 35.2706,
+      "peak_working_set_bytes": 5136384
     },
     {
       "run": 51,
-      "elapsed_ms": 36.5445,
-      "peak_working_set_bytes": 5169152
+      "elapsed_ms": 31.9255,
+      "peak_working_set_bytes": 5144576
     }
   ],
   "claude_code": {
-    "sampled_utc": "2026-12-30T04:23:57.0338073Z",
+    "sampled_utc": "2026-12-30T04:41:33.4775027Z",
     "binary": "claude.exe",
     "version": "2.1.358",
     "sha256": "3aa9da6362ba934b2fd096415918aab8281aa8c9d0fd03341477de9fbfaf5454",
@@ -283,270 +283,270 @@
     "methodology": "Fresh process from Start through WaitForExit. Isolated empty workspace and profile, redirected output, no cache flush. PeakWorkingSetSize of the launched process from its retained handle.",
     "interleaved": true,
     "runs": 51,
-    "first_ms": 82.9357,
-    "median_ms": 96.656,
-    "p95_ms": 163.7411,
-    "max_peak_working_set_bytes": 20381696,
+    "first_ms": 119.1418,
+    "median_ms": 77.8685,
+    "p95_ms": 199.5498,
+    "max_peak_working_set_bytes": 20361216,
     "samples": [
       {
         "run": 1,
-        "elapsed_ms": 82.9357,
-        "peak_working_set_bytes": 20381696
+        "elapsed_ms": 119.1418,
+        "peak_working_set_bytes": 20344832
       },
       {
         "run": 2,
-        "elapsed_ms": 137.3567,
-        "peak_working_set_bytes": 20381696
+        "elapsed_ms": 90.9712,
+        "peak_working_set_bytes": 20344832
       },
       {
         "run": 3,
-        "elapsed_ms": 117.9588,
-        "peak_working_set_bytes": 20373504
+        "elapsed_ms": 65.969,
+        "peak_working_set_bytes": 20340736
       },
       {
         "run": 4,
-        "elapsed_ms": 135.759,
-        "peak_working_set_bytes": 20377600
+        "elapsed_ms": 67.0558,
+        "peak_working_set_bytes": 20348928
       },
       {
         "run": 5,
-        "elapsed_ms": 95.4917,
-        "peak_working_set_bytes": 20377600
+        "elapsed_ms": 60.0797,
+        "peak_working_set_bytes": 20348928
       },
       {
         "run": 6,
-        "elapsed_ms": 116.9669,
-        "peak_working_set_bytes": 20373504
+        "elapsed_ms": 81.6689,
+        "peak_working_set_bytes": 20348928
       },
       {
         "run": 7,
-        "elapsed_ms": 111.7901,
-        "peak_working_set_bytes": 20369408
-      },
-      {
-        "run": 8,
-        "elapsed_ms": 97.5879,
-        "peak_working_set_bytes": 20373504
-      },
-      {
-        "run": 9,
-        "elapsed_ms": 111.5816,
-        "peak_working_set_bytes": 20373504
-      },
-      {
-        "run": 10,
-        "elapsed_ms": 124.2341,
-        "peak_working_set_bytes": 20381696
-      },
-      {
-        "run": 11,
-        "elapsed_ms": 104.8821,
-        "peak_working_set_bytes": 20381696
-      },
-      {
-        "run": 12,
-        "elapsed_ms": 93.8564,
-        "peak_working_set_bytes": 20377600
-      },
-      {
-        "run": 13,
-        "elapsed_ms": 125.6515,
-        "peak_working_set_bytes": 20373504
-      },
-      {
-        "run": 14,
-        "elapsed_ms": 84.9324,
-        "peak_working_set_bytes": 20369408
-      },
-      {
-        "run": 15,
-        "elapsed_ms": 223.5094,
-        "peak_working_set_bytes": 20373504
-      },
-      {
-        "run": 16,
-        "elapsed_ms": 172.0851,
-        "peak_working_set_bytes": 20381696
-      },
-      {
-        "run": 17,
-        "elapsed_ms": 156.1585,
-        "peak_working_set_bytes": 20369408
-      },
-      {
-        "run": 18,
-        "elapsed_ms": 94.7562,
-        "peak_working_set_bytes": 20373504
-      },
-      {
-        "run": 19,
-        "elapsed_ms": 100.4858,
-        "peak_working_set_bytes": 20377600
-      },
-      {
-        "run": 20,
-        "elapsed_ms": 89.2436,
-        "peak_working_set_bytes": 20377600
-      },
-      {
-        "run": 21,
-        "elapsed_ms": 96.4899,
-        "peak_working_set_bytes": 20373504
-      },
-      {
-        "run": 22,
-        "elapsed_ms": 88.6209,
-        "peak_working_set_bytes": 20369408
-      },
-      {
-        "run": 23,
-        "elapsed_ms": 77.1749,
-        "peak_working_set_bytes": 20377600
-      },
-      {
-        "run": 24,
-        "elapsed_ms": 118.7568,
-        "peak_working_set_bytes": 20369408
-      },
-      {
-        "run": 25,
-        "elapsed_ms": 163.7411,
+        "elapsed_ms": 80.3063,
         "peak_working_set_bytes": 20353024
       },
       {
+        "run": 8,
+        "elapsed_ms": 58.3393,
+        "peak_working_set_bytes": 20344832
+      },
+      {
+        "run": 9,
+        "elapsed_ms": 70.2593,
+        "peak_working_set_bytes": 20353024
+      },
+      {
+        "run": 10,
+        "elapsed_ms": 80.9038,
+        "peak_working_set_bytes": 20348928
+      },
+      {
+        "run": 11,
+        "elapsed_ms": 61.7334,
+        "peak_working_set_bytes": 20344832
+      },
+      {
+        "run": 12,
+        "elapsed_ms": 76.9176,
+        "peak_working_set_bytes": 20344832
+      },
+      {
+        "run": 13,
+        "elapsed_ms": 87.3554,
+        "peak_working_set_bytes": 20353024
+      },
+      {
+        "run": 14,
+        "elapsed_ms": 62.1679,
+        "peak_working_set_bytes": 20344832
+      },
+      {
+        "run": 15,
+        "elapsed_ms": 102.2263,
+        "peak_working_set_bytes": 20348928
+      },
+      {
+        "run": 16,
+        "elapsed_ms": 108.7479,
+        "peak_working_set_bytes": 20353024
+      },
+      {
+        "run": 17,
+        "elapsed_ms": 58.3921,
+        "peak_working_set_bytes": 20340736
+      },
+      {
+        "run": 18,
+        "elapsed_ms": 63.1266,
+        "peak_working_set_bytes": 20344832
+      },
+      {
+        "run": 19,
+        "elapsed_ms": 84.3504,
+        "peak_working_set_bytes": 20344832
+      },
+      {
+        "run": 20,
+        "elapsed_ms": 72.5726,
+        "peak_working_set_bytes": 20353024
+      },
+      {
+        "run": 21,
+        "elapsed_ms": 62.021,
+        "peak_working_set_bytes": 20353024
+      },
+      {
+        "run": 22,
+        "elapsed_ms": 68.8809,
+        "peak_working_set_bytes": 20344832
+      },
+      {
+        "run": 23,
+        "elapsed_ms": 199.5498,
+        "peak_working_set_bytes": 20348928
+      },
+      {
+        "run": 24,
+        "elapsed_ms": 204.445,
+        "peak_working_set_bytes": 20332544
+      },
+      {
+        "run": 25,
+        "elapsed_ms": 170.9905,
+        "peak_working_set_bytes": 20328448
+      },
+      {
         "run": 26,
-        "elapsed_ms": 70.5861,
-        "peak_working_set_bytes": 20381696
+        "elapsed_ms": 183.2323,
+        "peak_working_set_bytes": 20340736
       },
       {
         "run": 27,
-        "elapsed_ms": 91.5171,
-        "peak_working_set_bytes": 20373504
+        "elapsed_ms": 110.1437,
+        "peak_working_set_bytes": 20353024
       },
       {
         "run": 28,
-        "elapsed_ms": 97.7558,
-        "peak_working_set_bytes": 20373504
+        "elapsed_ms": 96.834,
+        "peak_working_set_bytes": 20340736
       },
       {
         "run": 29,
-        "elapsed_ms": 68.7204,
-        "peak_working_set_bytes": 20377600
+        "elapsed_ms": 81.8728,
+        "peak_working_set_bytes": 20357120
       },
       {
         "run": 30,
-        "elapsed_ms": 105.3998,
-        "peak_working_set_bytes": 20377600
+        "elapsed_ms": 132.9605,
+        "peak_working_set_bytes": 20340736
       },
       {
         "run": 31,
-        "elapsed_ms": 96.656,
-        "peak_working_set_bytes": 20377600
+        "elapsed_ms": 101.2107,
+        "peak_working_set_bytes": 20348928
       },
       {
         "run": 32,
-        "elapsed_ms": 108.781,
-        "peak_working_set_bytes": 20377600
+        "elapsed_ms": 59.9026,
+        "peak_working_set_bytes": 20357120
       },
       {
         "run": 33,
-        "elapsed_ms": 102.6389,
-        "peak_working_set_bytes": 20381696
+        "elapsed_ms": 84.3181,
+        "peak_working_set_bytes": 20353024
       },
       {
         "run": 34,
-        "elapsed_ms": 87.2677,
-        "peak_working_set_bytes": 20381696
+        "elapsed_ms": 442.9566,
+        "peak_working_set_bytes": 20328448
       },
       {
         "run": 35,
-        "elapsed_ms": 69.2254,
-        "peak_working_set_bytes": 20381696
+        "elapsed_ms": 108.3429,
+        "peak_working_set_bytes": 20340736
       },
       {
         "run": 36,
-        "elapsed_ms": 78.3028,
-        "peak_working_set_bytes": 20377600
+        "elapsed_ms": 81.5832,
+        "peak_working_set_bytes": 20357120
       },
       {
         "run": 37,
-        "elapsed_ms": 92.3639,
-        "peak_working_set_bytes": 20373504
+        "elapsed_ms": 75.342,
+        "peak_working_set_bytes": 20344832
       },
       {
         "run": 38,
-        "elapsed_ms": 76.6998,
-        "peak_working_set_bytes": 20369408
+        "elapsed_ms": 55.4609,
+        "peak_working_set_bytes": 20344832
       },
       {
         "run": 39,
-        "elapsed_ms": 103.4458,
-        "peak_working_set_bytes": 20373504
+        "elapsed_ms": 60.4497,
+        "peak_working_set_bytes": 20348928
       },
       {
         "run": 40,
-        "elapsed_ms": 84.1295,
-        "peak_working_set_bytes": 20373504
+        "elapsed_ms": 69.4159,
+        "peak_working_set_bytes": 20344832
       },
       {
         "run": 41,
-        "elapsed_ms": 60.9778,
-        "peak_working_set_bytes": 20373504
+        "elapsed_ms": 51.0835,
+        "peak_working_set_bytes": 20344832
       },
       {
         "run": 42,
-        "elapsed_ms": 105.7561,
-        "peak_working_set_bytes": 20381696
+        "elapsed_ms": 83.7081,
+        "peak_working_set_bytes": 20348928
       },
       {
         "run": 43,
-        "elapsed_ms": 103.2792,
-        "peak_working_set_bytes": 20377600
+        "elapsed_ms": 83.2354,
+        "peak_working_set_bytes": 20344832
       },
       {
         "run": 44,
-        "elapsed_ms": 80.1567,
-        "peak_working_set_bytes": 20377600
+        "elapsed_ms": 54.5594,
+        "peak_working_set_bytes": 20344832
       },
       {
         "run": 45,
-        "elapsed_ms": 99.8209,
-        "peak_working_set_bytes": 20369408
+        "elapsed_ms": 105.437,
+        "peak_working_set_bytes": 20348928
       },
       {
         "run": 46,
-        "elapsed_ms": 98.621,
-        "peak_working_set_bytes": 20381696
+        "elapsed_ms": 77.6334,
+        "peak_working_set_bytes": 20344832
       },
       {
         "run": 47,
-        "elapsed_ms": 80.4763,
-        "peak_working_set_bytes": 20377600
+        "elapsed_ms": 70.9332,
+        "peak_working_set_bytes": 20357120
       },
       {
         "run": 48,
-        "elapsed_ms": 93.9862,
-        "peak_working_set_bytes": 20381696
+        "elapsed_ms": 73.4476,
+        "peak_working_set_bytes": 20353024
       },
       {
         "run": 49,
-        "elapsed_ms": 91.0105,
-        "peak_working_set_bytes": 20373504
+        "elapsed_ms": 70.303,
+        "peak_working_set_bytes": 20357120
       },
       {
         "run": 50,
-        "elapsed_ms": 88.442,
-        "peak_working_set_bytes": 20369408
+        "elapsed_ms": 62.2041,
+        "peak_working_set_bytes": 20357120
       },
       {
         "run": 51,
-        "elapsed_ms": 95.6575,
-        "peak_working_set_bytes": 20373504
+        "elapsed_ms": 77.8685,
+        "peak_working_set_bytes": 20361216
       }
     ]
   },
   "qwen_code": {
-    "sampled_utc": "2026-12-30T04:23:59.7590467Z",
+    "sampled_utc": "2026-12-30T04:41:35.2037040Z",
     "binary": "node.exe",
     "version": "0.24.4",
     "sha256": "0d0f5e39f9f3d9587bc19f73eab3c2c9c4903fd02d6dbf9c853dd81b3d95fad4",
@@ -557,265 +557,265 @@
     "methodology": "Fresh process from Start through WaitForExit. Isolated empty workspace and profile, redirected output, no cache flush. PeakWorkingSetSize of the launched process from its retained handle.",
     "interleaved": true,
     "runs": 51,
-    "first_ms": 212.1798,
-    "median_ms": 197.7418,
-    "p95_ms": 411.2715,
-    "max_peak_working_set_bytes": 34971648,
+    "first_ms": 141.2594,
+    "median_ms": 152.7468,
+    "p95_ms": 389.2683,
+    "max_peak_working_set_bytes": 34947072,
     "samples": [
       {
         "run": 1,
-        "elapsed_ms": 212.1798,
-        "peak_working_set_bytes": 34828288
+        "elapsed_ms": 141.2594,
+        "peak_working_set_bytes": 34721792
       },
       {
         "run": 2,
-        "elapsed_ms": 235.3202,
-        "peak_working_set_bytes": 34779136
+        "elapsed_ms": 263.2884,
+        "peak_working_set_bytes": 34750464
       },
       {
         "run": 3,
-        "elapsed_ms": 237.8703,
-        "peak_working_set_bytes": 34783232
+        "elapsed_ms": 229.0357,
+        "peak_working_set_bytes": 34775040
       },
       {
         "run": 4,
-        "elapsed_ms": 354.9316,
-        "peak_working_set_bytes": 34758656
+        "elapsed_ms": 164.2379,
+        "peak_working_set_bytes": 34791424
       },
       {
         "run": 5,
-        "elapsed_ms": 139.6681,
-        "peak_working_set_bytes": 34848768
-      },
-      {
-        "run": 6,
-        "elapsed_ms": 213.1704,
-        "peak_working_set_bytes": 34803712
-      },
-      {
-        "run": 7,
-        "elapsed_ms": 197.7418,
-        "peak_working_set_bytes": 34770944
-      },
-      {
-        "run": 8,
-        "elapsed_ms": 407.9823,
-        "peak_working_set_bytes": 34770944
-      },
-      {
-        "run": 9,
-        "elapsed_ms": 282.1622,
+        "elapsed_ms": 107.2013,
         "peak_working_set_bytes": 34816000
       },
       {
+        "run": 6,
+        "elapsed_ms": 135.4184,
+        "peak_working_set_bytes": 34799616
+      },
+      {
+        "run": 7,
+        "elapsed_ms": 160.543,
+        "peak_working_set_bytes": 34816000
+      },
+      {
+        "run": 8,
+        "elapsed_ms": 134.6642,
+        "peak_working_set_bytes": 34762752
+      },
+      {
+        "run": 9,
+        "elapsed_ms": 174.184,
+        "peak_working_set_bytes": 34766848
+      },
+      {
         "run": 10,
-        "elapsed_ms": 621.2541,
-        "peak_working_set_bytes": 34832384
+        "elapsed_ms": 136.696,
+        "peak_working_set_bytes": 34725888
       },
       {
         "run": 11,
-        "elapsed_ms": 183.5579,
+        "elapsed_ms": 135.0551,
         "peak_working_set_bytes": 34754560
       },
       {
         "run": 12,
-        "elapsed_ms": 201.0899,
-        "peak_working_set_bytes": 34852864
+        "elapsed_ms": 151.2848,
+        "peak_working_set_bytes": 34742272
       },
       {
         "run": 13,
-        "elapsed_ms": 229.6486,
-        "peak_working_set_bytes": 34807808
+        "elapsed_ms": 159.5118,
+        "peak_working_set_bytes": 34762752
       },
       {
         "run": 14,
-        "elapsed_ms": 253.8354,
-        "peak_working_set_bytes": 34791424
+        "elapsed_ms": 155.6576,
+        "peak_working_set_bytes": 34779136
       },
       {
         "run": 15,
-        "elapsed_ms": 411.2715,
-        "peak_working_set_bytes": 34783232
+        "elapsed_ms": 150.3127,
+        "peak_working_set_bytes": 34766848
       },
       {
         "run": 16,
-        "elapsed_ms": 327.2059,
-        "peak_working_set_bytes": 34770944
+        "elapsed_ms": 173.8001,
+        "peak_working_set_bytes": 34738176
       },
       {
         "run": 17,
-        "elapsed_ms": 436.8659,
-        "peak_working_set_bytes": 34861056
-      },
-      {
-        "run": 18,
-        "elapsed_ms": 355.0131,
-        "peak_working_set_bytes": 34803712
-      },
-      {
-        "run": 19,
-        "elapsed_ms": 191.1204,
-        "peak_working_set_bytes": 34758656
-      },
-      {
-        "run": 20,
-        "elapsed_ms": 158.0205,
-        "peak_working_set_bytes": 34803712
-      },
-      {
-        "run": 21,
-        "elapsed_ms": 197.9525,
-        "peak_working_set_bytes": 34791424
-      },
-      {
-        "run": 22,
-        "elapsed_ms": 172.2035,
-        "peak_working_set_bytes": 34799616
-      },
-      {
-        "run": 23,
-        "elapsed_ms": 205.718,
-        "peak_working_set_bytes": 34729984
-      },
-      {
-        "run": 24,
-        "elapsed_ms": 190.2451,
-        "peak_working_set_bytes": 34746368
-      },
-      {
-        "run": 25,
-        "elapsed_ms": 186.5985,
-        "peak_working_set_bytes": 34779136
-      },
-      {
-        "run": 26,
-        "elapsed_ms": 218.2068,
-        "peak_working_set_bytes": 34766848
-      },
-      {
-        "run": 27,
-        "elapsed_ms": 196.613,
-        "peak_working_set_bytes": 34766848
-      },
-      {
-        "run": 28,
-        "elapsed_ms": 168.5366,
-        "peak_working_set_bytes": 34791424
-      },
-      {
-        "run": 29,
-        "elapsed_ms": 171.2841,
-        "peak_working_set_bytes": 34885632
-      },
-      {
-        "run": 30,
-        "elapsed_ms": 191.9882,
-        "peak_working_set_bytes": 34754560
-      },
-      {
-        "run": 31,
-        "elapsed_ms": 186.9714,
-        "peak_working_set_bytes": 34816000
-      },
-      {
-        "run": 32,
-        "elapsed_ms": 218.4042,
-        "peak_working_set_bytes": 34746368
-      },
-      {
-        "run": 33,
-        "elapsed_ms": 177.7505,
-        "peak_working_set_bytes": 34754560
-      },
-      {
-        "run": 34,
-        "elapsed_ms": 162.9783,
-        "peak_working_set_bytes": 34881536
-      },
-      {
-        "run": 35,
-        "elapsed_ms": 155.6217,
-        "peak_working_set_bytes": 34803712
-      },
-      {
-        "run": 36,
-        "elapsed_ms": 178.8682,
-        "peak_working_set_bytes": 34758656
-      },
-      {
-        "run": 37,
-        "elapsed_ms": 214.3583,
-        "peak_working_set_bytes": 34775040
-      },
-      {
-        "run": 38,
-        "elapsed_ms": 172.4676,
-        "peak_working_set_bytes": 34902016
-      },
-      {
-        "run": 39,
-        "elapsed_ms": 155.7662,
-        "peak_working_set_bytes": 34758656
-      },
-      {
-        "run": 40,
-        "elapsed_ms": 159.9834,
-        "peak_working_set_bytes": 34799616
-      },
-      {
-        "run": 41,
-        "elapsed_ms": 265.4353,
-        "peak_working_set_bytes": 34852864
-      },
-      {
-        "run": 42,
-        "elapsed_ms": 187.5082,
-        "peak_working_set_bytes": 34836480
-      },
-      {
-        "run": 43,
-        "elapsed_ms": 182.6456,
-        "peak_working_set_bytes": 34779136
-      },
-      {
-        "run": 44,
-        "elapsed_ms": 206.7049,
-        "peak_working_set_bytes": 34799616
-      },
-      {
-        "run": 45,
-        "elapsed_ms": 280.3083,
+        "elapsed_ms": 155.1413,
         "peak_working_set_bytes": 34750464
       },
       {
-        "run": 46,
-        "elapsed_ms": 222.9889,
+        "run": 18,
+        "elapsed_ms": 158.479,
+        "peak_working_set_bytes": 34811904
+      },
+      {
+        "run": 19,
+        "elapsed_ms": 156.5083,
+        "peak_working_set_bytes": 34750464
+      },
+      {
+        "run": 20,
+        "elapsed_ms": 152.6543,
+        "peak_working_set_bytes": 34734080
+      },
+      {
+        "run": 21,
+        "elapsed_ms": 124.8872,
+        "peak_working_set_bytes": 34725888
+      },
+      {
+        "run": 22,
+        "elapsed_ms": 147.929,
+        "peak_working_set_bytes": 34762752
+      },
+      {
+        "run": 23,
+        "elapsed_ms": 425.6479,
+        "peak_working_set_bytes": 34746368
+      },
+      {
+        "run": 24,
+        "elapsed_ms": 389.2683,
+        "peak_working_set_bytes": 34713600
+      },
+      {
+        "run": 25,
+        "elapsed_ms": 478.9096,
+        "peak_working_set_bytes": 34717696
+      },
+      {
+        "run": 26,
+        "elapsed_ms": 341.8483,
+        "peak_working_set_bytes": 34738176
+      },
+      {
+        "run": 27,
+        "elapsed_ms": 242.4718,
         "peak_working_set_bytes": 34799616
       },
       {
-        "run": 47,
-        "elapsed_ms": 167.2902,
-        "peak_working_set_bytes": 34971648
+        "run": 28,
+        "elapsed_ms": 173.6253,
+        "peak_working_set_bytes": 34750464
       },
       {
-        "run": 48,
-        "elapsed_ms": 183.7912,
+        "run": 29,
+        "elapsed_ms": 241.7525,
+        "peak_working_set_bytes": 34734080
+      },
+      {
+        "run": 30,
+        "elapsed_ms": 353.9448,
+        "peak_working_set_bytes": 34746368
+      },
+      {
+        "run": 31,
+        "elapsed_ms": 133.8671,
+        "peak_working_set_bytes": 34725888
+      },
+      {
+        "run": 32,
+        "elapsed_ms": 144.7932,
+        "peak_working_set_bytes": 34791424
+      },
+      {
+        "run": 33,
+        "elapsed_ms": 156.2585,
+        "peak_working_set_bytes": 34762752
+      },
+      {
+        "run": 34,
+        "elapsed_ms": 309.0545,
+        "peak_working_set_bytes": 34807808
+      },
+      {
+        "run": 35,
+        "elapsed_ms": 152.7468,
+        "peak_working_set_bytes": 34947072
+      },
+      {
+        "run": 36,
+        "elapsed_ms": 144.937,
+        "peak_working_set_bytes": 34775040
+      },
+      {
+        "run": 37,
+        "elapsed_ms": 129.0144,
+        "peak_working_set_bytes": 34717696
+      },
+      {
+        "run": 38,
+        "elapsed_ms": 146.3353,
+        "peak_working_set_bytes": 34865152
+      },
+      {
+        "run": 39,
+        "elapsed_ms": 147.097,
+        "peak_working_set_bytes": 34734080
+      },
+      {
+        "run": 40,
+        "elapsed_ms": 112.8469,
+        "peak_working_set_bytes": 34734080
+      },
+      {
+        "run": 41,
+        "elapsed_ms": 153.2898,
+        "peak_working_set_bytes": 34754560
+      },
+      {
+        "run": 42,
+        "elapsed_ms": 149.9258,
         "peak_working_set_bytes": 34770944
       },
       {
+        "run": 43,
+        "elapsed_ms": 139.6751,
+        "peak_working_set_bytes": 34750464
+      },
+      {
+        "run": 44,
+        "elapsed_ms": 148.2148,
+        "peak_working_set_bytes": 34762752
+      },
+      {
+        "run": 45,
+        "elapsed_ms": 189.7326,
+        "peak_working_set_bytes": 34775040
+      },
+      {
+        "run": 46,
+        "elapsed_ms": 137.7287,
+        "peak_working_set_bytes": 34758656
+      },
+      {
+        "run": 47,
+        "elapsed_ms": 155.5921,
+        "peak_working_set_bytes": 34791424
+      },
+      {
+        "run": 48,
+        "elapsed_ms": 125.3352,
+        "peak_working_set_bytes": 34734080
+      },
+      {
         "run": 49,
-        "elapsed_ms": 159.6073,
-        "peak_working_set_bytes": 34824192
+        "elapsed_ms": 145.756,
+        "peak_working_set_bytes": 34803712
       },
       {
         "run": 50,
-        "elapsed_ms": 218.5623,
-        "peak_working_set_bytes": 34799616
+        "elapsed_ms": 176.2977,
+        "peak_working_set_bytes": 34742272
       },
       {
         "run": 51,
-        "elapsed_ms": 166.3182,
-        "peak_working_set_bytes": 34742272
+        "elapsed_ms": 132.0004,
+        "peak_working_set_bytes": 34746368
       }
     ],
     "runtime": "v22.23.2",

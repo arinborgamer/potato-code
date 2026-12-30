@@ -16,7 +16,7 @@ The Windows x64 client is **1.90 MiB**, excluding model weights and external too
 
 ## Features
 
-- **Local Ollama memory** is released on normal exit and when you close Windows Terminal with **X**. Enter `/stop` between prompts to unload the selected model and keep your chat open. The next message reloads it.
+- **Local Ollama controls** request an unload on normal exit or when you close Windows Terminal with **X**. Use `/stop` between prompts to request an unload and keep your chat open. The next message reloads the model if needed.
 - **Session controls** let you inspect the project, resume a conversation, refresh instructions and revoke approvals without restarting.
 - **Windows launcher** opens Ollama in a new Windows Terminal window, even when the executable and project paths contain spaces.
 - **Provider selection** includes Ollama, Anthropic, OpenAI, NVIDIA NIM, Groq, OpenRouter and custom endpoints. Use `--no-stream` for JSON-only servers and `--no-tools` for chat-only models.
@@ -35,13 +35,17 @@ The Windows x64 client is **1.90 MiB**, excluding model weights and external too
 
 For a local chat, install [Ollama](https://ollama.com/download), start it and run `ollama list`. If you have no local models, `ollama pull granite4:3b` downloads one example. Check available RAM before downloading large models.
 
-Use the Windows executable and launcher in this checkout or download the Windows ZIP from [Releases](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.1). Run `Get-FileHash .\potato-code-*-windows-x86_64.zip -Algorithm SHA256` in PowerShell and compare the result with the release’s `SHA256SUMS.txt` before extracting.
+Download the [Windows x64 ZIP](https://github.com/arinborgamer/potato-code/releases/download/v1.0.1/potato-code-v1.0.1-windows-x86_64-licensed.zip). Check its SHA-256 against the [archive checksums](https://github.com/arinborgamer/potato-code/releases/download/v1.0.1/SHA256SUMS-licensed.txt) before extracting.
+
+```powershell
+Get-FileHash .\potato-code-v1.0.1-windows-x86_64-licensed.zip -Algorithm SHA256
+```
 
 Use a trusted working directory. Install `curl` for model requests, Git for branch and status information, and Bash for the shell tool. On Windows, [Git for Windows](https://gitforwindows.org/) supplies `git.exe` and `bash.exe`. Put the preferred Bash on `PATH`. If Windows reports a missing `VCRUNTIME140.dll`, install the [Microsoft x64 C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 
-On Windows, extract the ZIP and keep **Potato Code.cmd** next to [potato-code.exe](potato-code.exe). Start Ollama, then double-click **Potato Code.cmd**. The launcher opens a new Windows Terminal window in its own folder, including when the path contains spaces. If Windows Terminal is unavailable, it runs in the current console.
+On Windows, extract the ZIP and keep **Potato Code.cmd** next to **potato-code.exe**. Start Ollama, then double-click **Potato Code.cmd**. The launcher opens a new Windows Terminal window in its own folder, including when the path contains spaces. If Windows Terminal is unavailable, it runs in the current console.
 
-To work in a different project, put the executable on `PATH` or run it by path from that project. From this checkout, run the following in PowerShell.
+To work in a different project, put the executable on `PATH` or run it by path from that project. From the extracted folder, run the following in PowerShell.
 
 ```powershell
 .\potato-code.exe --version
@@ -65,7 +69,7 @@ On a fresh interactive Ollama launch the client checks the local [model list](ht
 
 Use `--model auto` with the built-in Ollama server to request discovery explicitly, including in scripts. Otherwise piped input, an explicit URL or model, and resumed sessions skip startup discovery. Include `--model` in scripts and when using a proxy. Otherwise a new session that skips discovery uses the `llama3.2` default.
 
-On Linux x86-64, extract the release archive. For experimental macOS ARM64 support, [build from source](#build-from-source). Run `./potato-code --help` to check the installation. Once `potato-code` is on your path, replace each placeholder with a model ID from your provider and run from your project.
+On Linux x86-64, extract the [Linux archive](https://github.com/arinborgamer/potato-code/releases/download/v1.0.1/potato-code-v1.0.1-linux-x86_64-licensed.tar.gz). For experimental macOS ARM64 support, [build from source](#build-from-source). Run `./potato-code --help` to check the installation. Once `potato-code` is on your path, replace each placeholder with a model ID from your provider and run from your project.
 
 ```sh
 # With ANTHROPIC_API_KEY already set
@@ -127,7 +131,7 @@ For hosted APIs, set the key in the process environment before starting Potato C
 .\potato-code.exe --provider nim --model "<deployed-model-id>"
 ```
 
-`nvidia`, `nim` and `nvidia-nim` select the same provider. Check [NVIDIA’s live model catalog](https://integrate.api.nvidia.com/v1/models) for available IDs and tool support. An account may have access to a subset. For a self-hosted NIM, override the base URL and use the model ID served by that instance.
+`nvidia`, `nim` and `nvidia-nim` select the same provider. Browse the [NVIDIA model catalog](https://build.nvidia.com/models) for model IDs and capabilities. An account may have access to a subset. For a self-hosted NIM, override the base URL and use the model ID served by that instance.
 
 #### Custom APIs
 
@@ -171,7 +175,7 @@ Enter one prompt or command per line. In agent mode, short greetings such as `hi
 | `/mcp` | List approved MCP tools. |
 | `/clear` · `/new` | Start a fresh conversation and revoke standing approvals. Previously saved sessions remain available. |
 | `/stop` | Ask local Ollama to unload the selected model. Keep the chat, model selection and saved history. |
-| `/quit` · `/exit` | Leave the REPL and unload local Ollama models used by this process, including earlier selections. |
+| `/quit` · `/exit` | Leave the REPL and request an unload for local Ollama models used by this process, including earlier selections. |
 
 The unload request uses [Ollama’s keep_alive setting](https://docs.ollama.com/faq#how-do-i-keep-a-model-loaded-in-memory-or-make-it-unload-immediately) on the loopback Ollama provider. Ollama stays running and the model stays installed. Other applications sharing the same model may need to reload it.
 
@@ -288,7 +292,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 blood --version
 ```
 
-If the reference checkout already exists, skip the clone. Fetch the [locked packages](package.lock), then build and verify. Use `potato-code.exe` for the Windows output path and `potato-code` on Unix.
+If the reference checkout already exists, skip the clone. Fetch the [locked packages](package.lock), then run the checks from the directory containing `package.blood`.
 
 ```sh
 blood pkg fetch
@@ -296,6 +300,15 @@ blood --frozen check
 blood --frozen lint
 blood --frozen test --dev
 blood --frozen test --release
+```
+
+```powershell
+# Windows
+blood --frozen build --release --opt z --lto full -o potato-code.exe
+```
+
+```sh
+# Linux or macOS
 blood --frozen build --release --opt z --lto full -o potato-code
 ```
 
@@ -324,19 +337,20 @@ Each client ran `--version` 51 times on the same laptop. These measurements cove
 | Windows x64 | Potato Code 1.0.1 | Qwen Code 0.24.4 | Claude Code 2.1.358 |
 | --- | ---: | ---: | ---: |
 | On disk | **1.90 MiB** | 213.60 MiB | 313.32 MiB |
-| First launch in sample | 44.68 ms | 212.18 ms | 82.94 ms |
-| Median launch | **45.38 ms** | 197.74 ms | 96.66 ms |
-| 95th percentile | 75.50 ms | 411.27 ms | 163.74 ms |
-| Highest peak working set | **4.93 MiB** | 33.35 MiB | 19.44 MiB |
+| First launch in sample | 60.97 ms | 141.26 ms | 119.14 ms |
+| Median launch | **36.37 ms** | 152.75 ms | 77.87 ms |
+| 95th percentile | 83.01 ms | 389.27 ms | 199.55 ms |
+| Highest peak working set | **4.91 MiB** | 33.33 MiB | 19.42 MiB |
 
 ### Measurements
 
-[All 153 samples and executable hashes](bench-results.json) were collected on Windows 26H2 x64, build 26300.10248, with an Intel Core i5-9300H. [bench.ps1](bench.ps1) rotates the launch order each round and redirects standard output and error. The filesystem cache stays intact, so the first sample is not a cold boot. Memory is the highest peak working set of each launched process, excluding child processes.
+[All 153 samples and executable hashes](bench-results.json) were collected on Windows 26H2 x64, build 26300.10248, with an Intel Core i5-9300H. The Potato Code executable came from the public GitHub release ZIP. Its bytes are identical in the ZIP that includes the license. [bench.ps1](bench.ps1) rotates the launch order each round and redirects standard output and error. The first sample uses the existing filesystem cache. Memory is the highest peak working set of each launched process, excluding child processes.
 
-Disk size counts the native executable for Potato Code and Claude Code. For Qwen Code it counts the installed bundle including Node.js. The benchmark invokes the bundled Node executable with `lib/cli-entry.js` directly. User data, downloaded models and external tools are excluded. To repeat the comparison, supply paths to your installed clients.
+Disk size counts the native executable for Potato Code and Claude Code. For Qwen Code it counts the installed bundle including Node.js. The benchmark invokes the bundled Node executable with `lib/cli-entry.js` directly. User data, downloaded models and external tools are excluded. To repeat the comparison, extract the Windows ZIP into `download` or change the `-Binary` path to your extracted executable. Supply the paths to your installed comparison clients.
 
 ```powershell
-.\bench.ps1 -Runs 51 -QwenRoot "$env:LOCALAPPDATA\qwen-code\qwen-code" -ClaudeBinary (Get-Command claude.exe).Source
+.\bench.ps1 -Binary .\download\potato-code.exe -Runs 51 `
+  -QwenRoot "$env:LOCALAPPDATA\qwen-code\qwen-code" -ClaudeBinary (Get-Command claude.exe).Source
 ```
 
 Add `-Save` to replace the local JSON report. [Clean-room behavior notes](docs/behavior.md)
