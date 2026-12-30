@@ -25,7 +25,7 @@ The Windows x64 client is **1.90 MiB**, excluding model weights and external too
 - **Repository context** picks up `POTATO.md`, `AGENTS.md` and `CLAUDE.md`, then adds the current branch, short status and an ignore-aware directory listing.
 - **Native memory** saves approved preferences in a per-repository `MEMORY.md`.
 - **Auto-compact** summarizes older turns at 85% of the context budget. Use `/compact` to steer the summary.
-- **JSONL sessions** save conversations, tool results and recent edit paths in plain text. Use `--resume` to continue. [Import sessions from v0.2.0](#upgrading-from-v020) once if needed.
+- **JSONL sessions** save conversations, tool results and recent edit paths in plain text. Use `--resume` to continue. [Import an old session database](#importing-a-legacy-session-database) if needed.
 - **Agent skills** expose `SKILL.md` descriptions at startup and load the full instructions on demand.
 - **Stdio MCP** adds tools from local servers with separate approval for discovery and execution.
 
@@ -202,7 +202,7 @@ The estimate uses approximately four UTF-8 bytes per token, counting the system 
 
 The active model summarizes older messages in a separate request with tools disabled. Automatic summaries preserve the current task and keep calls paired with their results. Potato Code reloads instructions, memory, skill descriptions and up to five recently edited paths from disk. Results larger than half the window are clipped with a notice. If two summaries in a row save no space, automatic retries pause and large tool outputs shrink. A group of smaller results can also be trimmed to fit.
 
-### Upgrading from v0.2.0
+### Importing a legacy session database
 
 The new executable reads JSONL. If you have an old `~/.potato-code/sessions.db`, close Potato Code and run the optional [one-time importer](tools/import_v02.py) from the source directory. Only this conversion needs Python 3.9+ with its standard library.
 
