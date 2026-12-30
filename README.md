@@ -1,10 +1,10 @@
-[![Watch the Potato Code trailer — a sprouting pixel potato wearing sunglasses and coding on a laptop](docs/banner.png)](docs/potato-code-trailer.mp4)
+<a href="https://raw.githubusercontent.com/arinborgamer/potato-code/master/docs/potato-code-trailer.mp4"><img src="docs/potato-code-trailer.gif" width="100%" alt="Potato Code trailer — the 1.90 MiB Windows client shows a code fix from subtraction to addition. Click for sound."></a>
 
 # Potato Code
 
 **A native terminal coding agent written in [Blood](https://github.com/anomalyco/blood) for Windows and Linux.**
 
-[▶ Watch the 7-second animated trailer](docs/potato-code-trailer.mp4) · [Watch the 39-second live demo](#live-demo)
+[▶ Watch with sound (1080p)](https://raw.githubusercontent.com/arinborgamer/potato-code/master/docs/potato-code-trailer.mp4) · [Watch the 39-second live demo](#live-demo)
 
 Choose **Ollama, Anthropic, OpenAI, NVIDIA NIM, Groq, OpenRouter or a custom API**. Review proposed edits, approve commands and resume your conversation later.
 
