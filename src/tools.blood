@@ -207,7 +207,8 @@ priv fn edit_file(mut ui: Console, raw: str, old: str, fresh: str) -> str
     let after = if adapt { fresh.replace("\n", "\r\n") } else { fresh.clone() }
     let changed = if create { after.clone() } else { replacement(original, before, after)? }
     if ui.rich { output(unified_diff(path, original, changed, create))? }
-    else { show_diff(ui, before, after)? }
+    // A unique match shares the file's final newline only when it ends at EOF.
+    else { show_diff(ui, before, after, create || original.ends_with(before))? }
     if !allow(mut ui, "EditFile")? { fail Problem { message: "EditFile denied. File unchanged." } }
     let checked = local_path(raw, create)?
     if create {

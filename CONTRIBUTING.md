@@ -20,5 +20,5 @@ For a security issue, use the repository’s private vulnerability reporting opt
 
 1. Update the package, CLI, UI, MCP client version and version assertions together.
 2. Verify the optimized Windows executable and launcher from a clean archive. Check the README against the shipped commands.
-3. Review the staged files for local data. Confirm all three platform builds pass before tagging.
+3. Review the staged files for local data. Confirm Windows and Linux x64 pass before tagging. Use a manual workflow run to test experimental macOS ARM64 builds separately.
 4. A pushed `vX.Y.Z` tag matching the executable triggers release publication. Verify the archives and `SHA256SUMS.txt` in the release.

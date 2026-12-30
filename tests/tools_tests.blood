@@ -77,10 +77,17 @@ test "EditFile previews an exact replacement before asking and writes on y" {
         let out = std.sys.Stdio.Capture.stdout_text()?
         assert out.contains("\x1b[2m")
         assert out.contains("\x1b[31m  - old")
+        assert !out.contains("no trailing newline")
         assert out.contains("\x1b[32m  + lines")
         assert out.find("+ new")? < out.find("[y/n/always]")?
         assert ui.trusted.is_empty()
     }
+}
+
+test "Plain edits show the missing newline marker only at the file end" {
+    assert diff_side(false, "-", "31", "last", true).contains("no trailing newline")
+    assert !diff_side(false, "+", "32", "last\n", true).contains("no trailing newline")
+    assert !diff_side(false, "-", "31", "part", false).contains("no trailing newline")
 }
 
 test "Missing non-creation target absent match and overlapping matches preserve the file" {

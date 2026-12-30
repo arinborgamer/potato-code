@@ -54,7 +54,7 @@ priv fn schemas(provider: Provider) -> str {
     let tools: Vec<str> = [
         schema(provider, "ReadFile", "Read numbered UTF-8 lines. Bounds are inclusive and one-based. Omit end_line or use 0 to read through EOF.",
             r#"{"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":0}},"required":["path"],"additionalProperties":false}"#),
-        schema(provider, "EditFile", "Replace one unique exact substring. Pass empty old_str only to create a new file. Requires approval.",
+        schema(provider, "EditFile", "Copy the shortest unique old_str verbatim from ReadFile, excluding its line number and tab. Replace only that substring with new_str. Empty old_str creates a new file. Requires approval. Check the result before reporting success.",
             r#"{"type":"object","properties":{"path":{"type":"string"},"old_str":{"type":"string"},"new_str":{"type":"string"}},"required":["path","old_str","new_str"],"additionalProperties":false}"#),
         schema(provider, "Grep", "Search file or directory lines with a regular expression. Use . for this directory.",
             r#"{"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string"}},"required":["pattern","path"],"additionalProperties":false}"#),

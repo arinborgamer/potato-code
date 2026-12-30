@@ -143,14 +143,14 @@ priv fn tool_status(ui: Console, failed: bool, summary: str) needs { std.sys.Std
     output("$edge $mark ${paint(true, style, info)}\n")?
 }
 
-priv fn diff_side(color: bool, sign: str, style: str, text: str) -> str {
+priv fn diff_side(color: bool, sign: str, style: str, text: str, at_eof: bool) -> str {
     let rows = ""
     for line in text.lines_views() {
         let safe = visible(line, false)
         rows.push(paint(color, style, "  $sign $safe"))
         rows.push("\n")
     }
-    if !text.is_empty() && !text.ends_with("\n") {
+    if at_eof && !text.is_empty() && !text.ends_with("\n") {
         rows.push(paint(color, "2", "    (no trailing newline)\n"))
     }
     rows
@@ -204,13 +204,13 @@ priv fn hunk_line(mut out: str, patch: [u8], span: diff.Span, sign: str, color: 
     out.push("    ${paint(true, color, "$sign $safe")}\n")
 }
 
-priv fn show_diff(ui: Console, before: str, after: str) needs { std.sys.Stdio } fails { Problem } {
+priv fn show_diff(ui: Console, before: str, after: str, at_eof: bool) needs { std.sys.Stdio } fails { Problem } {
     if before.contains("\r\n") || after.contains("\r\n") {
         let detail = "    line endings  ${line_style(before)} -> ${line_style(after)}\n"
         output(paint(ui.color, "2", detail))?
     }
-    output(diff_side(ui.color, "-", "31", before))?
-    output(diff_side(ui.color, "+", "32", after))?
+    output(diff_side(ui.color, "-", "31", before, at_eof))?
+    output(diff_side(ui.color, "+", "32", after, at_eof))?
 }
 
 priv fn stream_text(text: str) needs { std.sys.Stdio } fails { Problem } {
