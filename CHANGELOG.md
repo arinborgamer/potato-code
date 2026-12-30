@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1 (source and Windows build)
+
+- Answer standalone greetings locally in agent mode. Keep direct provider chat available with `--no-tools`.
+- Support explicit `--model auto` for local Ollama, check smaller candidates first and preserve the selected model if saving fails.
+- Explain incorrect command arguments and keep the default provider consistent when starting with `--no-color`.
+- Correct the MIT license header and refresh the Windows comparison with Qwen Code and Claude Code.
+
 ## 1.0.0
 
 First public release, licensed under the [MIT License](https://github.com/arinborgamer/potato-code/blob/v1.0.0/LICENSE). A pixel potato joins the welcome panel in wide color terminals. The commands, provider settings and JSONL session format carry over from 0.3.3 without migration.

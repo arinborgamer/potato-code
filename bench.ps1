@@ -5,7 +5,7 @@ param(
     [string]$Binary = (Join-Path $PSScriptRoot 'potato-code.exe'),
     [string]$QwenRoot,
     [switch]$Save,
-    [string]$BaselineBinary
+    [string]$ClaudeBinary
 )
 
 Set-StrictMode -Version Latest
@@ -88,6 +88,7 @@ function Get-BenchSample([Diagnostics.ProcessStartInfo]$Info, [int]$Index) {
     [uint64]$peak = 0
     [string]$version = ''
     $ms = [PotatoBench.Memory]::Launch($Info, [ref]$peak, [ref]$version)
+    $version = $version -replace ' \(Claude Code\)$', ''
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Unexpected version output: $version" }
     [ordered]@{ run = $Index; version = $version; elapsed_ms = [Math]::Round($ms, 4); peak_working_set_bytes = $peak }
 }
@@ -112,7 +113,7 @@ function Get-BenchReport($Samples, [IO.FileInfo]$Executable, [string]$Command, [
         cpu = $cpu
         command = $Command
         methodology = 'Fresh process from Start through WaitForExit. Isolated empty workspace and profile, redirected output, no cache flush. PeakWorkingSetSize of the launched process from its retained handle.'
-        interleaved = [bool]($QwenRoot -or $BaselineBinary)
+        interleaved = [bool]($QwenRoot -or $ClaudeBinary)
         runs = $Runs
         first_ms = $Samples[0].elapsed_ms
         median_ms = [Math]::Round($median, 4)
@@ -124,15 +125,15 @@ function Get-BenchReport($Samples, [IO.FileInfo]$Executable, [string]$Command, [
 
 $sandbox = Join-Path ([IO.Path]::GetTempPath()) ('potato-bench-' + [guid]::NewGuid().ToString('N'))
 $potato = [Collections.Generic.List[object]]::new()
-$baseline = [Collections.Generic.List[object]]::new()
+$claudeSamples = [Collections.Generic.List[object]]::new()
 $qwen = [Collections.Generic.List[object]]::new()
 try {
     $work = [IO.Directory]::CreateDirectory($sandbox).FullName
     $native = New-BenchProcess $file.FullName $work
     $clients = @(@{ Info = $native; Samples = $potato })
-    if ($BaselineBinary) {
-        $previous = Get-Item -LiteralPath $BaselineBinary
-        $clients += @{ Info = New-BenchProcess $previous.FullName $work; Samples = $baseline }
+    if ($ClaudeBinary) {
+        $claudeExe = Get-Item -LiteralPath $ClaudeBinary
+        $clients += @{ Info = New-BenchProcess $claudeExe.FullName $work; Samples = $claudeSamples }
     }
     if ($QwenRoot) {
         $node = Get-Item -LiteralPath (Join-Path $QwenRoot 'node/node.exe')
@@ -149,13 +150,18 @@ try {
         }
     }
 } finally {
-    if ([IO.Directory]::Exists($sandbox)) { [IO.Directory]::Delete($sandbox, $false) }
+    if ([IO.Directory]::Exists($sandbox)) {
+        $expected = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+        $actual = (Resolve-Path -LiteralPath $sandbox).Path
+        if ([IO.Path]::GetDirectoryName($actual) -ne $expected.TrimEnd([IO.Path]::DirectorySeparatorChar) -or [IO.Path]::GetFileName($actual) -notmatch '^potato-bench-[0-9a-f]{32}$') { throw "Unexpected benchmark path" }
+        Remove-Item -LiteralPath $actual -Recurse -Force
+    }
 }
 
 $result = Get-BenchReport $potato $file "$($file.Name) --version" $file.Length
-if ($BaselineBinary) {
-    $result.previous_release = Get-BenchReport $baseline $previous "$($previous.Name) --version" $previous.Length
-    [pscustomobject]$result.previous_release | Select-Object -Property * -ExcludeProperty samples
+if ($ClaudeBinary) {
+    $result.claude_code = Get-BenchReport $claudeSamples $claudeExe "$($claudeExe.Name) --version" $claudeExe.Length
+    [pscustomobject]$result.claude_code | Select-Object -Property * -ExcludeProperty samples
 }
 if ($QwenRoot) {
     $other = Get-BenchReport $qwen $node 'node/node.exe lib/cli-entry.js --version' $bundle.Sum
@@ -170,4 +176,4 @@ if ($Save) {
     $json = ($result | ConvertTo-Json -Depth 6).ReplaceLineEndings("`n") + "`n"
     [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'bench-results.json'), $json)
 }
-[pscustomobject]$result | Select-Object -Property * -ExcludeProperty samples, qwen_code, previous_release
+[pscustomobject]$result | Select-Object -Property * -ExcludeProperty samples, qwen_code, claude_code

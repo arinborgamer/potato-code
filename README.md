@@ -8,13 +8,13 @@ Choose **Ollama, Anthropic, OpenAI, NVIDIA NIM, Groq, OpenRouter or a custom API
 
 The Windows x64 client is **1.90 MiB**, excluding model weights and external tools. The [application source](src) is entirely Blood. GitHub’s language chart currently omits `.blood` files. PowerShell runs benchmarks and integration tests, Python handles an optional legacy session import, and the batch file launches the Windows client.
 
-[Download v1.0.0](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.0) · [Quickstart](#quickstart) · [Commands](#commands) · [Providers](#providers) · [Build from source](#build-from-source) · [MIT license](LICENSE)
+[Windows v1.0.1](https://github.com/arinborgamer/potato-code/raw/16c10fb5bb31d261904117441bebb858245af276/potato-code.exe) · [Stable release v1.0.0](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.0) · [Quickstart](#quickstart) · [Benchmarks](#windows-cli-benchmarks) · [Commands](#commands) · [Providers](#providers) · [Build from source](#build-from-source) · [MIT license](LICENSE)
 
 ![Potato Code shows a port change from 3000 to 8080 and waits for approval](docs/approval.png)
 
 *Terminal capture with a scripted local provider, restyled for readability. The project path is shortened. The file stays unchanged until approval.* [Watch the recorded demo](https://github.com/arinborgamer/potato-code/releases/download/v1.0.0/potato-code-demo.mp4)
 
-## What’s in v1.0.0
+## Features
 
 - **Local Ollama memory** is released on normal exit and when you close Windows Terminal with **X**. Enter `/stop` between prompts to unload the selected model and keep your chat open. The next message reloads it.
 - **Session controls** let you inspect the project, resume a conversation, refresh instructions and revoke approvals without restarting.
@@ -61,9 +61,9 @@ Summarize this repository using the README. Do not change files.
 /quit
 ```
 
-On a fresh interactive Ollama launch the client checks the local [model list](https://docs.ollama.com/api/tags) and inspects up to 12 candidates for tool support. It tries `llama3.2:latest` first, then smaller local models. It skips cloud tags and never downloads a model. If discovery fails, the prompt stays open with **no model selected** and blocks model requests. Start Ollama and enter `/model auto` to retry, or use `/models` followed by `/model <name>`. For a model without tools, pass `--no-tools`.
+On a fresh interactive Ollama launch the client checks the local [model list](https://docs.ollama.com/api/tags) and inspects up to 12 candidates for tool support. It checks smaller models first, using installed file size as a guide. It skips cloud tags and never downloads a model. If discovery fails, the prompt stays open with **no model selected** and blocks model requests. Start Ollama and enter `/model auto` to retry, or use `/models` followed by `/model <name>`. For a model without tools, pass `--no-tools`.
 
-Piped input, an explicit URL or model, and resumed sessions skip startup discovery. Include `--model` in scripts and when using a proxy. Otherwise a new session that skips discovery uses the `llama3.2` default.
+Use `--model auto` with the built-in Ollama server to request discovery explicitly, including in scripts. Otherwise piped input, an explicit URL or model, and resumed sessions skip startup discovery. Include `--model` in scripts and when using a proxy. Otherwise a new session that skips discovery uses the `llama3.2` default.
 
 On Linux x86-64 and macOS arm64, [build the executable](#build-from-source) or extract the matching archive from a tagged release when available. Run `./potato-code --help` to check the installation. Once `potato-code` is on your path, the commands below work from any project.
 
@@ -146,7 +146,7 @@ Select a provider at launch. For hosted APIs, set the key in the process environ
 
 ## Commands
 
-Enter one prompt or command per line.
+Enter one prompt or command per line. In agent mode, short greetings such as `hi` and `hello!` receive a local reply. They do not start inference, call tools or enter saved history. A message such as `hi, explain this project` goes to the model. Use `--no-tools` for direct chat, including greetings.
 
 | Command | Effect |
 | --- | --- |
@@ -297,44 +297,30 @@ blood --frozen build --release --opt z --lto full -o potato-code
 
 Run `pwsh -NoProfile -File ./tests/smoke.ps1 -Binary ./potato-code.exe` on Windows or substitute `./potato-code` on Unix. The [test suite](tests) uses `std.sys.MemFs`, captured I/O and injected layers. CLI checks use loopback SSE and JSON fixtures, a disposable Git worktree and a local MCP subprocess. They need no provider account. Run `pwsh -NoProfile -File ./tests/launcher.ps1` on Windows to check argument boundaries in a directory with spaces.
 
-The v1.0.0 Windows executable is **1.90 MiB**. Both builds passed **97/97** tests. The extracted Windows release passed **47/47** CLI checks, including forced process termination. The launcher also passed its separate path quoting test.
+Potato Code 1.0.1 passed **98/98 tests** in both development and release modes on Windows. The extracted Windows build passed **49/49 CLI checks** and a separate launcher check. A Windows terminal check verified that typing `hi` in a project with `AGENTS.md` returns a greeting without calling ReadFile or loading an Ollama model. Hosted provider checks use local fixtures.
 
-The v0.3.2 Windows build passed **95/95** tests in both development and release modes. Live Ollama checks confirmed that `/stop` freed the model, the next prompt reloaded it, and `/quit` unloaded it again.
+The [workflow](.github/workflows/release.yml) checks Windows x64 and Linux x64 on pushes and pull requests. Tags and manual builds also require macOS ARM64. GitHub could not allocate a Mac runner for the first public release. See [Contributing](CONTRIBUTING.md).
 
-On Windows x86-64, v0.3.1 passed **93/93** tests in each build mode and **41/41** CLI checks on both the optimized executable and the extracted ZIP. Additional checks covered 38 flag combinations, paths with spaces, Unicode editing, window resizing, missing models, approvals and session upgrades from v0.2.0 and v0.3.0.
+## Windows CLI benchmarks
 
-Live tests used `granite4:3b` on local Ollama. Both custom formats completed a ReadFile tool call and saved the response with streaming enabled and disabled. Tests for hosted providers used local HTTP fixtures. Authenticated inference against those providers remains unverified.
+Each client ran `--version` 51 times on the same laptop. These measurements cover process startup and exit. They exclude interactive sessions, model memory, inference speed and coding quality.
 
-The [release workflow](.github/workflows/release.yml) builds on Linux x86-64, macOS arm64 and Windows x86-64 for pull requests, pushes to `master` or `main` and `v*` tags. Windows and Linux builds passed. The hosted macOS ARM64 runner was unavailable, so v1.0.0 contains verified Windows and Linux builds only.
-
-## Historical benchmark (v0.0.9 and v0.1.0)
-
-The new providers and fixes added **36 KiB** to the Windows executable. We timed both releases in the same run alongside one installed Node.js agent, [Qwen Code 0.24.4](https://github.com/QwenLM/qwen-code/releases/tag/v0.24.4).
-
-| Windows x86-64 | Potato Code 0.1.0 | Potato Code 0.0.9 | Qwen Code 0.24.4 |
+| Windows x64 | Potato Code 1.0.1 | Qwen Code 0.24.4 | Claude Code 2.1.358 |
 | --- | ---: | ---: | ---: |
-| Runtime | Native Blood | Native Blood | Bundled Node.js v22.23.2 |
-| On disk | **1.88 MiB** | 1.85 MiB | 213.60 MiB |
-| First launch in sample | **40.23 ms** | 39.99 ms | 3,003.31 ms |
-| Fresh process, median | **57.54 ms** | 56.92 ms | 260.42 ms |
-| Fresh process, p95 | **136.07 ms** | 118.01 ms | 703.02 ms |
-| Highest peak working set | **4.93 MiB** | 4.93 MiB | 33.28 MiB |
+| On disk | **1.90 MiB** | 213.60 MiB | 313.32 MiB |
+| First launch in sample | 44.24 ms | 2,415.71 ms | 52.18 ms |
+| Median launch | **35.30 ms** | 143.18 ms | 75.51 ms |
+| 95th percentile | 60.90 ms | 264.48 ms | 122.02 ms |
+| Highest peak working set | **4.92 MiB** | 33.29 MiB | 19.43 MiB |
 
-The timing and RAM figures cover `--version` only. Disk size counts each native executable or the entire Qwen Code bundle, including Node.js. External tools and user data are excluded. See the [measurement method](#measurements) and [raw results](bench-results.json).
+### Measurements
 
-## Measurements
+[All 153 samples and executable hashes](bench-results.json) were collected on Windows 26H2 x64, build 26300.10248, with an Intel Core i5-9300H. [bench.ps1](bench.ps1) rotates the launch order each round and redirects standard output and error. The filesystem cache stays intact, so the first sample is not a cold boot. Memory is the highest peak working set of each launched process, excluding child processes.
 
-Windows 11 26H2 x64 (build 26300.10248), Intel Core i5-9300H, Blood 0.0.25, Clang and LLD 20.1.8. The benchmarked v0.1.0 `potato-code.exe` is **1,971,712 bytes** with `--opt z --lto full`. Neither `llvm-strip` nor `strip` was installed locally. `llvm-readobj` reported zero COFF symbols and only a reproducible-build marker in the debug directory. No executable packer was used.
-
-[bench.ps1](bench.ps1) launched 51 fresh processes per client, rotating the launch order and leaving Windows filesystem caches intact. The first sample measures the first launch of that run. Timing spans process creation to exit. Peak RAM is the highest Windows `PeakWorkingSetSize` for the measured process. Qwen Code ran via its bundled Node executable and CLI entry, excluding the command wrapper. The results exclude interactive sessions, subprocesses and inference.
-
-The v0.0.9 executable matched the SHA-256 hash in its [original report](.ecc/benchmarks/potato-code-0.3.0.json). The [paired measurements](bench-results.json) include all 153 samples. Artifact names preserve the original v0.3.0 and v0.3.1 build identifiers.
+Disk size counts the native executable for Potato Code and Claude Code. For Qwen Code it counts the installed bundle including Node.js. The benchmark invokes the bundled Node executable with `lib/cli-entry.js` directly. User data, downloaded models and external tools are excluded. To repeat the comparison, supply paths to your installed clients.
 
 ```powershell
-.\bench.ps1 -Runs 51
-.\bench.ps1 -Runs 51 -Save -BaselineBinary .\previous\potato-code.exe -QwenRoot "$env:LOCALAPPDATA\qwen-code\qwen-code"
+.\bench.ps1 -Runs 51 -QwenRoot "$env:LOCALAPPDATA\qwen-code\qwen-code" -ClaudeBinary (Get-Command claude.exe).Source
 ```
 
-Both comparisons are optional. Point `-BaselineBinary` at a previous executable and `-QwenRoot` at a Qwen Code distribution containing `node/node.exe` and `lib/cli-entry.js`. `-Save` updates the raw report.
-
-[Clean-room behavior notes](docs/behavior.md)
+Add `-Save` to replace the local JSON report. [Clean-room behavior notes](docs/behavior.md)
