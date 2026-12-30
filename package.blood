@@ -1,6 +1,6 @@
 Package {
     name: "potato_code"
-    version: "1.0.0"
+    version: "1.0.1"
     entry: "potato_code.main"
     ffi: Ffi { symbols: ["GetStdHandle"] }
     deps: [

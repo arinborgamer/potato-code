@@ -1,7 +1,7 @@
 namespace potato_code
 
 @derive(cli.Command)
-@cli.Command(name: "potato-code", version: "1.0.0", about: "Potato Code — a coding assistant for the current directory.", after_help: "Use /help or /providers at the prompt. EditFile, Bash, SaveMemory and MCP ask for approval.\nKeys: ANTHROPIC_API_KEY, OPENAI_API_KEY, NVIDIA_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY or CUSTOM_API_KEY.\nLocal Ollama requires no key. Custom servers can also use CUSTOM_BASE_URL and CUSTOM_MODEL.")
+@cli.Command(name: "potato-code", version: "1.0.1", about: "Potato Code — a coding assistant for the current directory.", after_help: "Use /help or /providers at the prompt. EditFile, Bash, SaveMemory and MCP ask for approval.\nKeys: ANTHROPIC_API_KEY, OPENAI_API_KEY, NVIDIA_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY or CUSTOM_API_KEY.\nLocal Ollama requires no key. Custom servers can also use CUSTOM_BASE_URL and CUSTOM_MODEL.")
 pub struct Options {
     @cli.Command(help: "anthropic, openai, ollama, nvidia (nim), groq, openrouter or custom", default: "anthropic")
     provider: str
@@ -70,6 +70,11 @@ priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Ve
     let end = prompt.find(" ") ?? prompt.len()
     let name = prompt[..end].clone()
     let arg = prompt[end..].trim()
+    if !arg.is_empty() {
+        for simple in ["/help", "/providers", "/mcp", "/skills", "/context", "/sessions", "/status", "/reload", "/models", "/new", "/clear"] {
+            if name == simple { fail Problem { message: "Use $name with no arguments." } }
+        }
+    }
     if name == "/help" {
         output(HELP)?
         output("/status shows project, model and session. /resume [id] restores a chat. /new starts fresh.\n")?
@@ -149,11 +154,18 @@ priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Ve
         let selected = if arg == "auto" && builtin_ollama(cfg) {
             find_local_model(cfg.tools) ?? fail Problem { message: MODEL_HINT.clone() }
         } else { arg.clone() }
+        let window = window_for(opts, cfg.provider, selected)?
+        let previous = cfg.model.clone()
         cfg.model = selected.clone()
-        cfg.window = window_for(opts, cfg.provider, selected)?
+        checkpoint(ui.project, mut ui.session, cfg, history) catch {
+            err => {
+                cfg.model = move previous
+                fail err
+            }
+        }
+        cfg.window = window
         if trigger(cfg) > cfg.window { cfg.threshold = .None }
         ui.stalls = 0
-        checkpoint(ui.project, mut ui.session, cfg, history)?
         output("Model $selected\n")?
     } else if prompt == "/memory clear" {
         write_memory(ui.project, "")?
@@ -204,6 +216,10 @@ priv fn repl(opts: Options) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Random, LlmClient, Shell, GitInfo,
         McpClient, PanelInput, LocalModels, std.sys.Process, std.os.Libc } fails { Problem } {
     let cfg = configure(opts)?
+    if builtin_ollama(cfg) && cfg.model == "auto" {
+        cfg.model = find_local_model(cfg.tools) ?? fail Problem { message: MODEL_HINT.clone() }
+        cfg.window = window_for(opts, cfg.provider, cfg.model)?
+    }
     defer { release_models(cfg) }
     let tty = std.sys.Stdio.is_tty(0)
     let interactive = tty && std.sys.Stdio.is_tty(1) && (std.sys.Env.var("TERM") ?? "") != "dumb"
@@ -244,7 +260,7 @@ priv fn repl(opts: Options) -> u8
         if prompt == "/quit" || prompt == "/exit" { break }
         let confirmed = false
         if std.os.target() is .Windows && !unload_url(cfg).is_empty() && !cfg.model.is_empty()
-            && starts_request(prompt, ui, history) {
+            && !local_greeting(prompt, cfg) && starts_request(prompt, ui, history) {
             let child = watch_model(cfg) catch {
                 _ => {
                     std.sys.Stdio.eprintln("Terminal close cleanup unavailable. Use /stop before closing.")
@@ -275,6 +291,23 @@ priv fn repl(opts: Options) -> u8
     0
 }
 
+// Match only a whole greeting. A request such as "hi, fix the tests" still goes to the model.
+priv fn local_greeting(prompt: str, cfg: Config) -> bool {
+    if !cfg.tools || prompt.len() > 40 { return false }
+    let lower = prompt.trim().ascii_lower_str()
+    let end = lower.len()
+    while end > 0 {
+        let c = lower.byte(end - 1)
+        if c != '!' && c != '.' && c != '?' { break }
+        end -= 1
+    }
+    let greeting = lower[..end].trim()
+    for word in ["hi", "hey", "hello", "yo", "hi there", "hey there", "hello there", "hey potato", "hi potato", "hello potato"] {
+        if greeting == word { return true }
+    }
+    false
+}
+
 priv fn starts_request(prompt: str, ui: Console, history: Vec<str>) -> bool {
     if prompt.is_empty() { return false }
     if !prompt.starts_with("/") { return true }
@@ -296,7 +329,9 @@ priv fn dispatch(opts: Options, mut ui: Console, mut cfg: Config, mut history: V
     }
     cfg.interactive = ui.rich
     try {
-        if prompt.starts_with("/") {
+        if local_greeting(prompt, cfg) {
+            output("Hi! What would you like to work on? Type /help for commands.\n")?
+        } else if prompt.starts_with("/") {
             command(opts, mut ui, mut cfg, mut history, prompt)?
         } else {
             turn(mut ui, mut cfg, mut history, prompt)?
@@ -315,7 +350,7 @@ pub fn main() -> u8 {
         Shell.Live, LlmClient.Live, GitInfo.Live, McpClient.Live, LocalModels.Live } {
         let args = std.os.args()
         let opts = cli.parse<Options>(args) catch { usage => return cli.report(move usage) }
-        if args.is_empty() && std.sys.Stdio.is_tty(0) && (std.sys.Env.var("ANTHROPIC_API_KEY") ?? "").trim().is_empty() {
+        if (args.is_empty() || (args.len() == 1 && opts.no_color)) && std.sys.Stdio.is_tty(0) && (std.sys.Env.var("ANTHROPIC_API_KEY") ?? "").trim().is_empty() {
             opts.provider = "ollama"
         }
         repl(opts) catch {

@@ -127,6 +127,18 @@ test "Stopping a local model preserves history and re-arms cleanup on the next r
     }
 }
 
+test "Standalone greetings are local in agent mode and never swallow tasks" {
+    let cfg = demo_config(.Ollama)
+    for text in ["hi", "HEY!", "Hello there...", "Yo?", "Hi Potato"] {
+        assert local_greeting(text, cfg)
+    }
+    for text in ["hi, fix tests", "history", "hey read AGENTS.md", "/hi", ""] {
+        assert !local_greeting(text, cfg)
+    }
+    cfg.tools = false
+    assert !local_greeting("hi", cfg)
+}
+
 test "Windows cleanup watches inference, not local commands or empty compaction" {
     let ui = console()
     assert !starts_request("/compact", ui, [])

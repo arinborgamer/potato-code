@@ -382,7 +382,7 @@ function Test-Stop {
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $listener.Start()
     $url = 'http://127.0.0.1:' + $listener.LocalEndpoint.Port
-    $client = Start-Client @('--provider','ollama','--base-url',$url,'--model','tiny') @('first','/stop','second','/model unused','/exit')
+    $client = Start-Client @('--provider','ollama','--base-url',$url,'--model','tiny') @('hi','first','Hello!','/stop','second','/model unused','/exit')
     try {
         foreach ($prompt in 'first','second') {
             $req = Receive-Request $listener $client
@@ -722,7 +722,9 @@ function Test-Subdirectory {
 
 [void][IO.Directory]::CreateDirectory($dir)
 try {
-    Test-Invocation @('--version') 0 '1.0.0'
+    Test-Invocation @('--version') 0 '1.0.1'
+    Test-Invocation @('--provider','ollama','--base-url','http://127.0.0.1:1') 0 'Hi! What would you like' @('hi','/exit')
+    Test-Invocation @('--provider','ollama') 1 'Use /sessions with no arguments' @('/sessions bad')
     Test-Invocation @('--help') 0 '--base-url'
     Test-Invocation @('--provider','invalid') 2 'Choose --provider'
     Test-Invocation @('--provider','openai') 2 'OPENAI_API_KEY'

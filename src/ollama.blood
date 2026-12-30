@@ -137,7 +137,7 @@ priv fn candidates_from(raw: str) -> Vec<Candidate> fails { std.json.Bad } {
             || name.ends_with(":cloud") || name.ends_with("-cloud")
             || !(entry.str_or("remote_host", "") ?? "unknown").is_empty()
             || !(entry.str_or("remote_model", "") ?? "unknown").is_empty() { continue }
-        let bytes = if name == "llama3.2:latest" { 0u64 } else { entry.u64_or("size", std.u64.MAX) ?? std.u64.MAX }
+        let bytes = entry.u64_or("size", std.u64.MAX) ?? std.u64.MAX
         candidates.push(Candidate { name, bytes })
     }
     candidates.sort_by { a, b => a.bytes.cmp(b.bytes) }

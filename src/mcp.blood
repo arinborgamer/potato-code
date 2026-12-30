@@ -113,7 +113,7 @@ priv fn rpc_line(id: i64, method: str, params: str) -> str fails { jsonrpc.Error
 }
 
 priv fn initialize_line() -> str fails { Problem } {
-    let params = r#"{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"potato-code","version":"1.0.0"}}"#
+    let params = r#"{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"potato-code","version":"1.0.1"}}"#
     rpc_line(1, "initialize", params) catch {
         jsonrpc.Error { .. } => fail Problem { message: "Unable to encode MCP initialization." }
     }

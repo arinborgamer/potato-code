@@ -256,7 +256,7 @@ priv fn box_line(label: str, text: str, width: u64, color: bool) -> str {
 
 priv fn welcome(ui: Console, cfg: Config, cols: u64, color: bool) -> str {
     let width = std.num.min(88, cols)
-    let title = "Potato Code v1.0.0"
+    let title = "Potato Code v1.0.1"
     if width < 24 { return "${cells(title, width)}\n" }
     let brand = paint(color, ACCENT, title)
     let cap = std.text.repeat("─", width - title.len() - 5)
