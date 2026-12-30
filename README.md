@@ -8,11 +8,11 @@ Choose **Ollama, Anthropic, OpenAI, NVIDIA NIM, Groq, OpenRouter or a custom API
 
 The Windows x64 client is **1.90 MiB**, excluding model weights and external tools. The [application source](src) is entirely Blood. GitHub’s language chart currently omits `.blood` files. PowerShell runs benchmarks and integration tests, Python handles an optional legacy session import, and the batch file launches the Windows client.
 
-[Windows v1.0.1](https://github.com/arinborgamer/potato-code/raw/16c10fb5bb31d261904117441bebb858245af276/potato-code.exe) · [Stable release v1.0.0](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.0) · [Quickstart](#quickstart) · [Benchmarks](#windows-cli-benchmarks) · [Commands](#commands) · [Providers](#providers) · [Build from source](#build-from-source) · [MIT license](LICENSE)
+[Download v1.0.1](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.1) · [Quickstart](#quickstart) · [Benchmarks](#windows-cli-benchmarks) · [Commands](#commands) · [Providers](#providers) · [Build from source](#build-from-source) · [MIT license](LICENSE)
 
-![Potato Code shows a port change from 3000 to 8080 and waits for approval](docs/approval.png)
+![Granite proposes changing subtraction to addition in math.js. Potato Code waits for approval.](docs/approval.png)
 
-*Terminal capture with a scripted local provider, restyled for readability. The project path is shortened. The file stays unchanged until approval.* [Watch the recorded demo](https://github.com/arinborgamer/potato-code/releases/download/v1.0.0/potato-code-demo.mp4)
+[Watch the 39-second live demo](https://github.com/arinborgamer/potato-code/releases/download/v1.0.1/potato-code-demo.mp4) · Jump to 0:28 for the diff. This is a real-time Windows Terminal recording with `granite4:3b` running locally in Ollama. A script typed the request, approved the expected edit and entered `/stop`. Granite generated the tool calls and response. We checked the edited file with Node.js after recording.
 
 ## Features
 
@@ -35,7 +35,7 @@ The Windows x64 client is **1.90 MiB**, excluding model weights and external too
 
 For a local chat, install [Ollama](https://ollama.com/download), start it and run `ollama list`. If you have no local models, `ollama pull granite4:3b` downloads one example. Check available RAM before downloading large models.
 
-Use the Windows executable and launcher in this checkout or download the Windows ZIP from the repository’s Releases page when available. Run `Get-FileHash .\potato-code-*-windows-x86_64.zip -Algorithm SHA256` in PowerShell and compare the result with the release’s `SHA256SUMS.txt` before extracting.
+Use the Windows executable and launcher in this checkout or download the Windows ZIP from [Releases](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.1). Run `Get-FileHash .\potato-code-*-windows-x86_64.zip -Algorithm SHA256` in PowerShell and compare the result with the release’s `SHA256SUMS.txt` before extracting.
 
 Use a trusted working directory. Install `curl` for model requests, Git for branch and status information, and Bash for the shell tool. On Windows, [Git for Windows](https://gitforwindows.org/) supplies `git.exe` and `bash.exe`. Put the preferred Bash on `PATH`. If Windows reports a missing `VCRUNTIME140.dll`, install the [Microsoft x64 C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 
@@ -65,17 +65,17 @@ On a fresh interactive Ollama launch the client checks the local [model list](ht
 
 Use `--model auto` with the built-in Ollama server to request discovery explicitly, including in scripts. Otherwise piped input, an explicit URL or model, and resumed sessions skip startup discovery. Include `--model` in scripts and when using a proxy. Otherwise a new session that skips discovery uses the `llama3.2` default.
 
-On Linux x86-64 and macOS arm64, [build the executable](#build-from-source) or extract the matching archive from a tagged release when available. Run `./potato-code --help` to check the installation. Once `potato-code` is on your path, the commands below work from any project.
+On Linux x86-64, extract the release archive. For experimental macOS ARM64 support, [build from source](#build-from-source). Run `./potato-code --help` to check the installation. Once `potato-code` is on your path, replace each placeholder with a model ID from your provider and run from your project.
 
 ```sh
 # With ANTHROPIC_API_KEY already set
-potato-code --provider anthropic --model claude-sonnet-4-6
+potato-code --provider anthropic --model "<anthropic-model-id>"
 
 # With OPENAI_API_KEY already set
-potato-code --provider openai --model gpt-4.1-mini
+potato-code --provider openai --model "<openai-model-id>"
 
 # With NVIDIA_API_KEY already set
-potato-code --provider nvidia
+potato-code --provider nvidia --model "<deployed-model-id>"
 
 # With a compatible local server
 potato-code --provider custom --base-url http://127.0.0.1:8000/v1 --model local-model --auth none
@@ -103,14 +103,18 @@ The shell keeps the conversation in your terminal’s scrollback. The welcome pa
 
 ### Providers
 
-Select a provider at launch. For hosted APIs, set the key in the process environment before starting Potato Code. Avoid putting credentials in the URL, command line or conversation.
+**Choose any compatible model your account or local server can run.** Pass `--model <id>` at launch or enter `/model <id>` to switch within the same provider. Use the exact ID from the provider, including any organization prefix. The built-in defaults only apply when you omit the model on a fresh start.
 
-| `--provider` | Model on a fresh start | Default API | Key variable |
+The model must accept the selected API format. For file edits and commands, choose a model with tool calling. Use `--no-tools` for chat or `--no-stream` for a server that returns a single JSON reply. Models that only support other APIs need a compatible gateway.
+
+For hosted APIs, set the key in the process environment before starting Potato Code. Avoid putting credentials in the URL, command line or conversation.
+
+| `--provider` | Model selection | Default API | Key variable |
 | --- | --- | --- | --- |
-| `anthropic` (default) | `claude-sonnet-4-6` | `https://api.anthropic.com/v1/messages` | `ANTHROPIC_API_KEY` |
-| `openai` | `gpt-4.1-mini` | `https://api.openai.com/v1/chat/completions` | `OPENAI_API_KEY`, optional on loopback |
-| [`ollama`](https://docs.ollama.com/api/openai-compatibility) | Local discovery in the interactive shell, otherwise `llama3.2` | `http://127.0.0.1:11434/v1/chat/completions` | None |
-| [`nvidia`](https://docs.nvidia.com/nim/large-language-models/reference/api-reference) | `qwen/qwen4-35b-a3b` | `https://integrate.api.nvidia.com/v1/chat/completions` | `NVIDIA_API_KEY` or `NIM_API_KEY`, optional on loopback |
+| `anthropic` (default) | Messages model ID | `https://api.anthropic.com/v1/messages` | `ANTHROPIC_API_KEY` |
+| `openai` | Chat Completions model ID | `https://api.openai.com/v1/chat/completions` | `OPENAI_API_KEY`, optional on loopback |
+| [`ollama`](https://docs.ollama.com/api/openai-compatibility) | `/models` to list local tags, or `--model auto` | `http://127.0.0.1:11434/v1/chat/completions` | None |
+| [`nvidia`](https://docs.nvidia.com/nim/large-language-models/reference/api-reference) | Deployed model ID | `https://integrate.api.nvidia.com/v1/chat/completions` | `NVIDIA_API_KEY` or `NIM_API_KEY`, optional on loopback |
 | [`groq`](https://console.groq.com/docs/openai) | Supply `--model` | `https://api.groq.com/openai/v1/chat/completions` | `GROQ_API_KEY` |
 | [`openrouter`](https://openrouter.ai/docs/quickstart) | Supply `--model` | `https://openrouter.ai/api/v1/chat/completions` | `OPENROUTER_API_KEY` |
 | `custom` | `--model` or `CUSTOM_MODEL` | `--base-url`, `CUSTOM_BASE_URL` or `--endpoint` | Optional `CUSTOM_API_KEY` |
@@ -120,7 +124,7 @@ Select a provider at launch. For hosted APIs, set the key in the process environ
 ```powershell
 # With NVIDIA_API_KEY already set
 .\potato-code.exe --provider nvidia
-.\potato-code.exe --provider nim --model qwen/qwen4-35b-a3b
+.\potato-code.exe --provider nim --model "<deployed-model-id>"
 ```
 
 `nvidia`, `nim` and `nvidia-nim` select the same provider. Check [NVIDIA’s live model catalog](https://integrate.api.nvidia.com/v1/models) for available IDs and tool support. An account may have access to a subset. For a self-hosted NIM, override the base URL and use the model ID served by that instance.
@@ -190,7 +194,7 @@ potato-code --provider ollama --resume
 potato-code --provider ollama --session "$SESSION_ID"  # copy the ID from /sessions
 ```
 
-The estimate uses approximately four UTF-8 bytes per token, counting the system prompt, tool schemas and serialized history. Auto-compaction starts at **85%** of the local budget. The defaults for the shipped model names are 1,000,000 for [Claude Sonnet 4.6](https://platform.claude.com/docs/en/models/sonnet-4-6/overview), 1,047,576 for [GPT-4.1 mini](https://developers.openai.com/api/docs/models/gpt-4.1-mini), 1,048,576 for the default [NVIDIA model](https://integrate.api.nvidia.com/v1/models) and a conservative 4,096 for [Ollama](https://docs.ollama.com/context-length). Groq, OpenRouter, custom APIs and other NVIDIA models start with a local budget of 32,768. Use `--context-window <tokens>` with a value from 1,024 to 2,000,000 to match the deployment. These are estimates, and the server’s limit can differ.
+The estimate uses approximately four UTF-8 bytes per token, counting the system prompt, tool schemas and serialized history. Auto-compaction starts at **85%** of the local budget. Run `/context` to inspect your current budget. The local estimates depend on provider and model. Use `--context-window <tokens>` with a value from 1,024 to 2,000,000 to match the deployment. These are estimates, and the server’s limit can differ.
 
 The active model summarizes older messages in a separate request with tools disabled. Automatic summaries preserve the current task and keep calls paired with their results. Potato Code reloads instructions, memory, skill descriptions and up to five recently edited paths from disk. Results larger than half the window are clipped with a notice. If two summaries in a row save no space, automatic retries pause and large tool outputs shrink. A group of smaller results can also be trimmed to fit.
 
@@ -297,9 +301,21 @@ blood --frozen build --release --opt z --lto full -o potato-code
 
 Run `pwsh -NoProfile -File ./tests/smoke.ps1 -Binary ./potato-code.exe` on Windows or substitute `./potato-code` on Unix. The [test suite](tests) uses `std.sys.MemFs`, captured I/O and injected layers. CLI checks use loopback SSE and JSON fixtures, a disposable Git worktree and a local MCP subprocess. They need no provider account. Run `pwsh -NoProfile -File ./tests/launcher.ps1` on Windows to check argument boundaries in a directory with spaces.
 
-Potato Code 1.0.1 passed **98/98 tests** in both development and release modes on Windows. The extracted Windows build passed **49/49 CLI checks** and a separate launcher check. A Windows terminal check verified that typing `hi` in a project with `AGENTS.md` returns a greeting without calling ReadFile or loading an Ollama model. Hosted provider checks use local fixtures.
+Potato Code 1.0.1 passed **99/99 tests** in both development and release modes on Windows. The extracted Windows build passed **49/49 CLI checks** and a separate launcher check. A Windows terminal check verified that typing `hi` in a project with `AGENTS.md` returns a greeting without calling ReadFile or loading an Ollama model. Hosted provider checks use local fixtures.
 
-The [workflow](.github/workflows/release.yml) checks Windows x64 and Linux x64 on pushes and pull requests. Tags and manual builds also require macOS ARM64. GitHub could not allocate a Mac runner for the first public release. See [Contributing](CONTRIBUTING.md).
+The [workflow](.github/workflows/release.yml) checks Windows x64 and Linux x64 on pushes and pull requests. Tags publish those two platforms after checks pass. Manual runs also test experimental macOS ARM64 builds. See [Contributing](CONTRIBUTING.md).
+
+### Live coding checks
+
+We ran the Windows executable with local Ollama and `granite4:3b` in temporary JavaScript projects. The driver typed prompts, approved matching file edits and denied shell commands. Node.js checked the files afterward. These examples illustrate one model’s behavior on small tasks.
+
+| Task | Independent check | Outcome |
+| --- | --- | --- |
+| Fix subtraction in an addition function | `add(3,4) === 7` and `add(-2,2) === 0` | Passed in the recorded run |
+| Handle negative odd numbers | `isOdd(-3)` and `isOdd(5)` true, `isOdd(4)` false | Passed |
+| Repair reversed clamp bounds | Inputs 0, 4 and 10 with bounds 2 and 8 should return 2, 4 and 8 | Failed. The first edit had invalid syntax. One retry returned no answer and another still used the wrong bounds. |
+
+A green check on **EditFile** confirms the write. Review the diff and run the project tests before accepting a model’s claim that the bug is fixed.
 
 ## Windows CLI benchmarks
 
@@ -308,10 +324,10 @@ Each client ran `--version` 51 times on the same laptop. These measurements cove
 | Windows x64 | Potato Code 1.0.1 | Qwen Code 0.24.4 | Claude Code 2.1.358 |
 | --- | ---: | ---: | ---: |
 | On disk | **1.90 MiB** | 213.60 MiB | 313.32 MiB |
-| First launch in sample | 44.24 ms | 2,415.71 ms | 52.18 ms |
-| Median launch | **35.30 ms** | 143.18 ms | 75.51 ms |
-| 95th percentile | 60.90 ms | 264.48 ms | 122.02 ms |
-| Highest peak working set | **4.92 MiB** | 33.29 MiB | 19.43 MiB |
+| First launch in sample | 44.68 ms | 212.18 ms | 82.94 ms |
+| Median launch | **45.38 ms** | 197.74 ms | 96.66 ms |
+| 95th percentile | 75.50 ms | 411.27 ms | 163.74 ms |
+| Highest peak working set | **4.93 MiB** | 33.35 MiB | 19.44 MiB |
 
 ### Measurements
 

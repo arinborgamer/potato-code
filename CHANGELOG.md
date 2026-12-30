@@ -1,7 +1,11 @@
 # Changelog
 
-## 1.0.1 (source and Windows build)
+## 1.0.1
 
+[Watch the live Windows Terminal demo](https://github.com/arinborgamer/potato-code/releases/download/v1.0.1/potato-code-demo.mp4) with Granite running locally in Ollama.
+
+- Fix misleading missing-newline markers in edit previews and clarify how models should copy exact matches.
+- Explain how to select any compatible model your provider offers at launch or mid-session.
 - Answer standalone greetings locally in agent mode. Keep direct provider chat available with `--no-tools`.
 - Support explicit `--model auto` for local Ollama, check smaller candidates first and preserve the selected model if saving fails.
 - Explain incorrect command arguments and keep the default provider consistent when starting with `--no-color`.
