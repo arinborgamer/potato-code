@@ -1,6 +1,6 @@
-<a href="https://cdn.jsdelivr.net/gh/arinborgamer/potato-code@9be3010/docs/potato-code-trailer.mp4"><img src="docs/potato-code-trailer.gif" width="100%" alt="Potato Code trailer — the 1.90 MiB Windows client shows a code fix from subtraction to addition. Click for sound."></a>
+https://github.com/user-attachments/assets/bbf8cc68-9c1d-461b-9959-c5de160550b8
 
-**[▶ Play trailer with sound](https://cdn.jsdelivr.net/gh/arinborgamer/potato-code@9be3010/docs/potato-code-trailer.mp4)** · 7 seconds · 1080p · [Watch the 39-second live demo](#live-demo)
+**Potato Code trailer** · 7 seconds · 1080p · sound on · [Watch the 39-second live demo](#live-demo)
 
 # Potato Code
 
