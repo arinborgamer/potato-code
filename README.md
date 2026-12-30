@@ -1,14 +1,18 @@
-![Potato Code — a sprouting pixel potato wearing sunglasses and coding on a laptop](docs/banner.png)
+[![Watch the Potato Code trailer — a sprouting pixel potato wearing sunglasses and coding on a laptop](docs/banner.png)](docs/potato-code-trailer.mp4)
 
 # Potato Code
 
 **A native terminal coding agent written in [Blood](https://github.com/anomalyco/blood) for Windows and Linux.**
+
+[▶ Watch the 7-second animated trailer](docs/potato-code-trailer.mp4) · [Watch the 39-second live demo](#live-demo)
 
 Choose **Ollama, Anthropic, OpenAI, NVIDIA NIM, Groq, OpenRouter or a custom API**. Review proposed edits, approve commands and resume your conversation later.
 
 The Windows x64 client is **1.90 MiB**, excluding model weights and external tools. The [application source](src) is entirely Blood. GitHub’s language chart currently omits `.blood` files. PowerShell runs benchmarks and integration tests, Python handles an optional legacy session import, and the batch file launches the Windows client.
 
 [Download v1.0.1](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.1) · [Quickstart](#quickstart) · [Benchmarks](#windows-cli-benchmarks) · [Commands](#commands) · [Providers](#providers) · [Build from source](#build-from-source) · [MIT license](LICENSE)
+
+## Live demo
 
 ![Granite proposes changing subtraction to addition in math.js. Potato Code waits for approval.](docs/approval.png)
 
