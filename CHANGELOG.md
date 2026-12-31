@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.3
+
+Type `/` to find a command, then try `/repo` to open a folder or start a new project.
+
+- Browse with the arrow keys, filter by name, paste a path, or select **New folder**. Tab completes commands and Esc cancels.
+- Use `/cd <path>`, `/mkdir <path>`, `/pwd` and `/cd -` directly at the prompt. Paths can include spaces and Unicode.
+- Reset approvals and chat history on folder changes. Reload project instructions, Git status, skills and MCP settings. Use `/resume` to return to a saved chat.
+- Keep terminal scrollback available and group commands in `/help`. Handle common questions about changing folders locally.
+- Fix misleading empty results for `Glob(.)` and show the working folder in `/status` when it differs from the repository root.
+
+The attached video demonstrates the v1.0.2 approval workflow. The folder picker is new in this release.
+
 ## 1.0.2
 
 [Watch the 32-second terminal replay](https://github.com/arinborgamer/potato-code/releases/download/v1.0.2/potato-code-demo.mp4) of an approved edit with Granite running locally.

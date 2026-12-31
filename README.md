@@ -8,9 +8,9 @@ https://github.com/user-attachments/assets/bbf8cc68-9c1d-461b-9959-c5de160550b8
 
 Choose **Ollama, Anthropic, OpenAI, NVIDIA NIM, Groq, OpenRouter or a custom API**. Review proposed edits, approve commands and resume your conversation later.
 
-The Windows x64 client is **1.90 MiB**, excluding model weights and external tools. The [application source](src) is entirely Blood. GitHub’s language chart currently omits `.blood` files. PowerShell runs benchmarks and integration tests, Python handles an optional legacy session import, and the batch file launches the Windows client.
+The Windows x64 client is **1.94 MiB**, excluding model weights and external tools. The [application source](src) is entirely Blood. GitHub’s language chart currently omits `.blood` files. PowerShell runs benchmarks and integration tests, Python handles an optional legacy session import, and the batch file launches the Windows client.
 
-[Download v1.0.2](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.2) · [Quickstart](#quickstart) · [Benchmarks](#windows-cli-benchmarks) · [Commands](#commands) · [Providers](#providers) · [Build from source](#build-from-source) · [MIT license](LICENSE)
+[Download v1.0.3](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.3) · [Quickstart](#quickstart) · [Benchmarks](#windows-cli-benchmarks) · [Commands](#commands) · [Providers](#providers) · [Build from source](#build-from-source) · [MIT license](LICENSE)
 
 ## Live demo
 
@@ -22,6 +22,7 @@ The Windows x64 client is **1.90 MiB**, excluding model weights and external too
 
 ## Features
 
+- **[Folder picker](#work-in-another-folder)** lets you paste a path, create a folder and switch projects without restarting. Type `/` to browse commands.
 - **Local Ollama controls** request an unload on normal exit or when you close Windows Terminal with **X**. Use `/stop` between prompts to request an unload and keep your chat open. The next message reloads the model if needed.
 - **Session controls** let you inspect the project, resume a conversation, refresh instructions and revoke approvals without restarting.
 - **Windows launcher** opens Ollama in a new Windows Terminal window, even when the executable and project paths contain spaces.
@@ -41,10 +42,10 @@ The Windows x64 client is **1.90 MiB**, excluding model weights and external too
 
 For a local chat, install [Ollama](https://ollama.com/download), start it and run `ollama list`. If you have no local models, `ollama pull granite4:3b` downloads one example. Check available RAM before downloading large models.
 
-Download the [Windows x64 ZIP](https://github.com/arinborgamer/potato-code/releases/download/v1.0.2/potato-code-v1.0.2-windows-x86_64.zip). Check its SHA-256 against the [archive checksums](https://github.com/arinborgamer/potato-code/releases/download/v1.0.2/SHA256SUMS.txt) before extracting.
+Download the [Windows x64 ZIP](https://github.com/arinborgamer/potato-code/releases/download/v1.0.3/potato-code-v1.0.3-windows-x86_64.zip). Check its SHA-256 against the [archive checksums](https://github.com/arinborgamer/potato-code/releases/download/v1.0.3/SHA256SUMS.txt) before extracting.
 
 ```powershell
-Get-FileHash .\potato-code-v1.0.2-windows-x86_64.zip -Algorithm SHA256
+Get-FileHash .\potato-code-v1.0.3-windows-x86_64.zip -Algorithm SHA256
 ```
 
 Use a trusted working directory. Install `curl` for model requests, Git for branch and status information, and Bash for the shell tool. On Windows, [Git for Windows](https://gitforwindows.org/) supplies `git.exe` and `bash.exe`. Put the preferred Bash on `PATH`. If Windows reports a missing `VCRUNTIME140.dll`, install the [Microsoft x64 C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
@@ -75,7 +76,7 @@ On a fresh interactive Ollama launch the client checks the local [model list](ht
 
 Use `--model auto` with the built-in Ollama server to request discovery explicitly, including in scripts. Otherwise piped input, an explicit URL or model, and resumed sessions skip startup discovery. Include `--model` in scripts and when using a proxy. Otherwise a new session that skips discovery uses the `llama3.2` default.
 
-On Linux x86-64, extract the [Linux archive](https://github.com/arinborgamer/potato-code/releases/download/v1.0.2/potato-code-v1.0.2-linux-x86_64.tar.gz). For experimental macOS ARM64 support, [build from source](#build-from-source). Run `./potato-code --help` to check the installation. Once `potato-code` is on your path, replace each placeholder with a model ID from your provider and run from your project.
+On Linux x86-64, extract the [Linux archive](https://github.com/arinborgamer/potato-code/releases/download/v1.0.3/potato-code-v1.0.3-linux-x86_64.tar.gz). For experimental macOS ARM64 support, [build from source](#build-from-source). Run `./potato-code --help` to check the installation. Once `potato-code` is on your path, replace each placeholder with a model ID from your provider and run from your project.
 
 ```sh
 # With ANTHROPIC_API_KEY already set
@@ -111,7 +112,7 @@ A one-line change looks like this while waiting for approval.
   [y] Allow  [n] Deny  [a] Always allow
 ```
 
-- Press `y` to allow once, `n` to deny, or `a` to allow that action until `/clear` or exit. Enter and Esc deny. Edits, Bash, memory saves, MCP discovery and MCP tool calls have separate approvals.
+- Press `y` to allow once, `n` to deny, or `a` to allow that action until you reset approvals, switch folders, resume a chat, start a fresh chat or exit. Enter and Esc deny. Edits, Bash, memory saves, MCP discovery and MCP tool calls have separate approvals.
 - Use ↑ and ↓ to recall prompts, ← and → to edit, and Enter to send. Esc clears the line. Ctrl+D on an empty line exits. `/clear` also resets the 64-entry input history.
 - For a plain prompt, use `--no-color` or set `NO_COLOR`. Redirected input or output uses line mode with no live redraws. Respond to each approval on its own line with `y`, `n` or `always`. `--color` can force ANSI styling in a pipe.
 
@@ -166,7 +167,23 @@ For hosted APIs, set the key in the process environment before starting Potato C
 
 Type `/` to browse commands in the interactive UI. Keep typing to filter, press ↑ or ↓ to highlight a command, Tab to complete it, or Enter to run your selection. Esc clears the input. Scroll back using your terminal’s normal mouse wheel.
 
-Use `/repo` to browse folders. Type to filter, choose `..` to go up, or open a folder and select **Work here**. Esc cancels. To jump directly, enter a path such as `/cd "../my project"` or `/cd C:\Projects`. Switching starts a fresh chat, clears approvals and reloads project instructions, skills and MCP configuration. Your previous saved sessions remain available when you return.
+### Work in another folder
+
+Enter `/repo` to open the picker. Type part of a folder name or paste a path, press Enter to browse it, then select **Work here**. Choose `..` to go up. To start a project, select **New folder**, type the name and press Enter. Esc cancels.
+
+You can also work directly from the prompt. This example creates a folder in your home directory, checks the active path, and returns to where you started.
+
+```text
+/mkdir "~/Potato projects/first app"
+/pwd
+/cd -
+```
+
+Use `/cd "C:\Projects\My App"` on Windows or `/cd ~/projects/my-app` on Linux to open an existing folder. Relative paths start from the current folder. A folder can be part of a larger Git repository. `/pwd` shows where tools run and `/status` shows the project root.
+
+Switching starts a fresh chat, clears approvals and reloads instructions, skills and MCP configuration. Use `/resume` after returning to a project to continue a saved conversation. Folder commands run locally without calling a model.
+
+### Command reference
 
 Enter one prompt or command per line. In agent mode, short greetings such as `hi` and `hello!` receive a local reply. They do not start inference, call tools or enter saved history. A message such as `hi, explain this project` goes to the model. Use `--no-tools` for direct chat, including greetings.
 
@@ -174,6 +191,8 @@ Enter one prompt or command per line. In agent mode, short greetings such as `hi
 | --- | --- |
 | `/help` | List the commands and permission rules. |
 | `/repo [path]` · `/cd [path]` | Browse or switch folders. Without a path, piped input prints the current folder and repository. |
+| `/pwd` · `/cd -` | Print the working directory or switch back to the previous one. |
+| `/mkdir [path]` | Create a new folder including missing parents, then work there. Existing paths are left alone. Omit the name for an interactive prompt. |
 | `/status` | Inspect project, branch, provider, model, session ID, approvals and context use. |
 | `/permissions` · `/permissions reset` | Inspect or revoke standing tool approvals without clearing the chat. |
 | `/reload` | Refresh instructions, Git status, skills and memory from disk without summarizing. |
@@ -229,7 +248,7 @@ The importer reads the database in read-only mode, preserves session IDs and ski
 
 ### Skills
 
-Place `SKILL.md` one folder below any of these paths. Duplicate names use the first match, with the launch directory before the repository root and personal skills last.
+Place `SKILL.md` one folder below any of these paths. Duplicate names use the first match, with the working directory before the repository root and personal skills last.
 
 - `.potato/skills/`
 - `.agents/skills/`
@@ -264,7 +283,7 @@ Create `potato.mcp.json` in the working directory or repository root. Substitute
 }
 ```
 
-Approve the displayed process launch to discover tools. Calling a discovered tool needs separate approval. `always` applies only to that server and tool until `/clear` or exit. The client uses newline-delimited [JSON-RPC over stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports), negotiates [initialize](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle), sends `notifications/initialized`, and supports paginated `tools/list` and `tools/call`.
+Approve the displayed process launch to discover tools. Calling a discovered tool needs separate approval. `always` applies only to that server and tool until you reset approvals, switch folders, resume a chat, start a fresh chat or exit. The client uses newline-delimited [JSON-RPC over stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports), negotiates [initialize](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle), sends `notifications/initialized`, and supports paginated `tools/list` and `tools/call`.
 
 Each discovery or invocation opens a fresh process with a 60-second overall timeout. Server-side state held only in process memory does not persist across calls. HTTP transport and inline `env` blocks are unsupported. Set the server’s environment in the launching shell. For script-based servers, set `command` to the interpreter and put the script path in `args`.
 
@@ -289,7 +308,7 @@ The agent stops after 16 tool rounds per prompt, with at most 32 calls per round
 
 ## Build from source
 
-The checkout contains source and the Windows launcher. [Download a verified release](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.2) or build the executable beside `Potato Code.cmd` before starting it.
+The checkout contains source and the Windows launcher. [Download a verified release](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.3) or build the executable beside `Potato Code.cmd` before starting it.
 
 The smoke and launcher scripts require **PowerShell 7.2 or later** (`pwsh`). Windows PowerShell 5.1 cannot run them. If Clang is outside the usual install directories, set `$env:BLOOD_CC = 'D:\LLVM\bin\clang.exe'` in PowerShell or `export BLOOD_CC=/path/to/clang` in a Unix shell before running Blood.
 
@@ -333,7 +352,7 @@ blood --frozen build --release --opt z --lto full -o potato-code
 
 Run `pwsh -NoProfile -File ./tests/smoke.ps1 -Binary ./potato-code.exe` on Windows or substitute `./potato-code` on Unix. The [test suite](tests) uses `std.sys.MemFs`, captured I/O and injected layers. CLI checks use loopback SSE and JSON fixtures, a disposable Git worktree and a local MCP subprocess. They need no provider account. Run `pwsh -NoProfile -File ./tests/launcher.ps1` on Windows to check argument boundaries in a directory with spaces.
 
-Potato Code 1.0.2 passed **109/109 tests** in both development and release modes on Windows with Blood 0.0.25 and 0.0.26. Both builds passed **52/52 CLI checks**. We also tested the Windows launcher and verified that `--resume` and `--session` restore a saved Ollama model in a terminal without an Anthropic key. Hosted provider checks use local fixtures.
+Potato Code 1.0.3 passed **113/113 tests** in development and release modes on Windows, plus **63/63 CLI checks** and the Windows launcher check. A Windows terminal test exercised path entry, folder creation, cancellation, duplicate names and returning to the previous folder. Hosted provider checks use local fixtures.
 
 The [workflow](.github/workflows/release.yml) checks Windows x64 and Linux x64 on pushes and pull requests. Tags publish those two platforms after checks pass. Manual runs also test experimental macOS ARM64 builds. See [Contributing](CONTRIBUTING.md).
 
