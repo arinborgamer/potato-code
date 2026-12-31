@@ -1,0 +1,112 @@
+namespace potato_code
+
+priv struct Suggestion {
+    name: str
+    hint: str
+    group: str = ""
+}
+
+priv fn catalog_commands(panel: Panel) -> Vec<Suggestion> {
+    let commands: Vec<Suggestion> = []
+    commands.push(Suggestion { name: "/repo", hint: "Browse folders and switch projects", group: "Workspace" })
+    commands.push(Suggestion { name: "/cd", hint: "Switch directly with /cd <path>" })
+    commands.push(Suggestion { name: "/status", hint: "Show project, model and session" })
+    commands.push(Suggestion { name: "/reload", hint: "Refresh instructions, skills and memory" })
+    commands.push(Suggestion { name: "/help", hint: "Show all commands and shortcuts" })
+    commands.push(Suggestion { name: "/model", hint: "Show model or switch with /model <name>", group: "Models" })
+    if panel.models { commands.push(Suggestion { name: "/models", hint: "List local Ollama models" }) }
+    if panel.stop { commands.push(Suggestion { name: "/stop", hint: "Unload Ollama and keep this chat" }) }
+    commands.push(Suggestion { name: "/providers", hint: "Show provider setup and keys" })
+    commands.push(Suggestion { name: "/sessions", hint: "List saved conversations", group: "Conversation" })
+    commands.push(Suggestion { name: "/resume", hint: "Resume latest or use /resume <id>" })
+    commands.push(Suggestion { name: "/new", hint: "Start a fresh chat (also /clear)" })
+    commands.push(Suggestion { name: "/clear", hint: "Clear conversation and approvals" })
+    commands.push(Suggestion { name: "/context", hint: "Check estimated token usage" })
+    commands.push(Suggestion { name: "/compact", hint: "Summarize history with optional focus" })
+    commands.push(Suggestion { name: "/autocompact", hint: "Set threshold with <tokens> or off" })
+    commands.push(Suggestion { name: "/permissions", hint: "List approvals or /permissions reset", group: "Tools and access" })
+    commands.push(Suggestion { name: "/memory", hint: "Show preferences or /memory clear" })
+    commands.push(Suggestion { name: "/skills", hint: "List skills, then use /<skill-name>" })
+    commands.push(Suggestion { name: "/mcp", hint: "Show approved MCP tools" })
+    commands.push(Suggestion { name: "/quit", hint: "Close Potato Code (also /exit)" })
+    commands.push(Suggestion { name: "/exit", hint: "Close Potato Code" })
+    commands
+}
+
+priv fn help_text(ui: Console, cfg: Config) -> str {
+    let out = ""
+    for item in catalog_commands(Panel { models: builtin_ollama(cfg), stop: !unload_url(cfg).is_empty() }) {
+        if !item.group.is_empty() { out.push("\n${paint(ui.color, SPROUT, item.group)}\n") }
+        out.push("  ${paint(ui.color, ACCENT, cells(item.name, 15))} ${item.hint}\n")
+    }
+    out.push("\nReadFile, Grep and Glob can share files with the provider.\nEdits, shell commands, memory writes and MCP require approval.\nUse y to allow once, n to deny or a to trust that tool for this session.\n")
+    if ui.rich { out.push("\n/ commands   ↑↓ navigate   Tab complete   Esc clear   Ctrl+D exit\n") }
+    out
+}
+
+priv fn suggestions(text: str, panel: Panel, skills: Vec<Skill>) -> Vec<Suggestion> {
+    let matches: Vec<Suggestion> = []
+    if !panel.folders.is_empty() {
+        let filter = text.ascii_lower_str()
+        for entry in panel.folders {
+            if !entry.ascii_lower_str().contains(filter) { continue }
+            let hint = if entry == "." { "Work here" } else if entry == ".." { "Parent folder" } else { "Open folder" }
+            matches.push(Suggestion { name: entry.clone(), hint })
+        }
+    } else if text.starts_with("/") && text.len() <= 128 && command_end(text) == text.len() {
+        for item in catalog_commands(panel) {
+            if item.name.starts_with(text) { matches.push(item.clone()) }
+        }
+        for skill in skills {
+            let name = "/${skill.name}"
+            if name.starts_with(text) { matches.push(Suggestion { name, hint: visible(skill.description, false) }) }
+        }
+    }
+    matches
+}
+
+priv fn menu_key(mut ed: Editor, key: tui.KeyEvent, items: Vec<Suggestion>, picking: bool) -> Option<KeyAction> {
+    if key.kind == terminal.KEY_RELEASE { return .None }
+    if picking && (key.code == terminal.KEY_ESCAPE || (key.code == 'c' && (key.mods & terminal.MOD_CTRL) != 0)) {
+        return .Some(.Quit)
+    }
+    if !items.is_empty() && key.mods == 0 {
+        let index = std.num.min(ed.selected, items.len() - 1)
+        if key.code == terminal.KEY_UP || key.code == terminal.KEY_DOWN {
+            ed.selected = if key.code == terminal.KEY_UP { (index + items.len() - 1) % items.len() }
+                else { (index + 1) % items.len() }
+            ed.navigated = true
+            return .Some(.Wait)
+        }
+        let name = items[index].name
+        if key.code == terminal.KEY_ENTER && (picking || ed.navigated || ed.field.text() == "/") {
+            return .Some(.Submit(name.clone()))
+        }
+        if key.code == terminal.KEY_TAB {
+            ed.field.set_text(name.clone())
+            ed.selected = 0
+            ed.navigated = false
+            return .Some(.Wait)
+        }
+    }
+    if picking && key.code == terminal.KEY_ENTER { return .Some(.Wait) }
+    ed.selected = 0
+    ed.navigated = false
+    .None
+}
+
+priv fn menu_frame(items: Vec<Suggestion>, selected: u64, width: u64, count: u64) -> str {
+    let out = ""
+    if count == 0 { return out }
+    let first = std.u64.saturating_sub(std.num.min(selected + 1, items.len()), count)
+    for i in first..first + count {
+        let row = items[i]
+        let mark = if i == selected { " › " } else { "   " }
+        let room = width - 3
+        let label = std.num.min(room, std.num.max(16, std.num.min(room / 2, row.name.str_width() + 2)))
+        let style = if i == selected { ACCENT } else { "1" }
+        out.push("\r\n${paint(true, style, mark)}${paint(true, style, cells(row.name, label))}")
+        if room > label { out.push(paint(true, MUTED, fit_label(row.hint, room - label))) }
+    }
+    out
+}

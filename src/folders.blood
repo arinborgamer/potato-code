@@ -1,0 +1,97 @@
+namespace potato_code
+
+priv fn folder_command(text: str) -> bool {
+    let name = text[..command_end(text)]
+    name == "/cd" || name == "/repo"
+}
+
+priv fn folder_question(text: str) -> bool {
+    if text.len() > 65 { return false }
+    let lower = text.ascii_lower_str().replace("wanna", "want to").replace("wana", "want to")
+    let request = lower.strip_suffix("?") ?? lower.clone()
+    for prefix in ["", "i want to ", "how do i ", "can i "] {
+        for action in ["change folder", "change folders", "switch folders", "change directory",
+            "switch projects", "switch repos", "work on a different folder", "work in a different folder"] {
+            if request == "$prefix$action" { return true }
+        }
+    }
+    false
+}
+
+priv fn change_folder(path: str) -> bool needs { ConsoleHandles } {
+    if path.is_empty() || visible(path, false) != path { return false }
+    if std.os.target_os() == 2u8 {
+        let wide = std.sys.utf8_to_utf16_nul(path)
+        if wide.len() > 4096 { return false }
+        let buf = DirectoryPath { units: [0u16; 4096] }
+        for i in 0..wide.len() { buf.units[i] = wide[i] }
+        return ConsoleHandles.win_dir(mut buf) != 0
+    }
+    provide { std.mem.Arena } {
+        let cpath = std.ffi.CStr.from_str(path) ?? return false
+        ConsoleHandles.unix_dir(cpath) == 0
+    }
+}
+
+priv fn folder_path(base: str, raw: str, home: str) -> str fails { Problem } {
+    let path = raw.trim()
+    if path.len() >= 2 && ((path.starts_with("\"") && path.ends_with("\""))
+        || (path.starts_with("'") && path.ends_with("'"))) {
+        path = path[1..path.len() - 1].clone()
+    }
+    if path.is_empty() || visible(path, false) != path {
+        fail Problem { message: "Use /cd <folder> or /repo to browse." }
+    }
+    if path == "~" { return home.clone() }
+    if path.starts_with("~/") || path.starts_with("~\\") { return std.path.join(home, path[2..].clone()) }
+    if std.path.is_abs_in(std.path.host_flavor(), path) { return path }
+    std.path.join(base, path)
+}
+
+priv fn folder_target(mut ui: Console, arg: str, tty: bool) -> Option<str>
+    needs { std.sys.Fs, std.sys.Stdio, PanelInput } fails { Problem } {
+    let cwd = std.path.resolve(".") ?? fail Problem { message: "Cannot determine current folder." }
+    let home = std.path.parent_in(std.path.host_flavor(), ui.project.home) ?? cwd.clone()
+    let current = cwd.clone()
+    if !arg.is_empty() {
+        let path = folder_path(cwd, arg, home)?
+        let dest = std.path.resolve(path) ?? fail Problem { message: "Cannot open $path. Check the folder path." }
+        let info = std.sys.Fs.stat(dest) ?? fail Problem { message: "Cannot open $path." }
+        if !(info.kind is .Dir) { fail Problem { message: "Select a folder, not a file." } }
+        if dest != cwd { return .Some(dest) }
+    }
+    let here = visible(cwd, false)
+    let root = visible(ui.project.root, false)
+    output("Folder  $here\nRepo    $root\n")?
+    if !arg.is_empty() || !tty { return .None }
+    if !ui.rich {
+        output("Enter a folder path or leave blank to cancel: ")?
+        let .Some(line) = read_line(mut ui)? else { return .None }
+        if line.trim().is_empty() { return .None }
+        let path = folder_path(cwd, line, home)?
+        return .Some(std.path.resolve(path) ?? fail Problem { message: "Cannot open $path." })
+    }
+    loop {
+        let entries = std.sys.Fs.list(current) ?? fail Problem { message: "Cannot list $current." }
+        let dirs: Vec<str> = []
+        for entry in entries {
+            if entry.kind is .Dir && entry.name != ".git" && visible(entry.name, false) == entry.name {
+                dirs.push(entry.name.clone())
+            }
+        }
+        dirs.sort()
+        let items: Vec<str> = [".", ".."]
+        for dir in dirs { items.push(dir.clone()) }
+        let label = paint(true, ACCENT, "Choose folder")
+        let shown = visible(current, false)
+        output("$label  $shown\n")?
+        let .Some(choice) = PanelInput.read(mut ui, Panel { folders: move items })? else { return .None }
+        if choice.is_empty() { return .None }
+        if choice == "." {
+            if current == cwd { return .None }
+            return .Some(current)
+        }
+        let path = std.path.join(current, choice)
+        current = std.path.resolve(path) ?? fail Problem { message: "Cannot open $path." }
+    }
+}

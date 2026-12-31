@@ -402,7 +402,7 @@ priv fn run_tool(mut ui: Console, call: ToolCall) -> ToolResult
         }
         .Glob(pattern, path) => {
             header(ui, "Glob", "$pattern  in $path")?
-            ToolResult { text: listing(pattern, path, false)? }
+            ToolResult { text: listing(pattern, path, pattern == "." || pattern == "./")? }
         }
         .SaveMemory(entry) => {
             header(ui, "SaveMemory", entry)?

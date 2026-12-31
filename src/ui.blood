@@ -336,6 +336,9 @@ priv fn welcome(ui: Console, cfg: Config, cols: u64, color: bool) -> str {
 priv fn fit_label(text: str, size: u64) -> str { ui.tokens.fit(text, size, .Middle) }
 
 priv struct Panel {
+    models: bool = false
+    stop: bool = false
+    folders: Vec<str> = []
     model: str = ""
     branch: str = ""
     percent: u64 = 0
@@ -405,12 +408,16 @@ priv fn input_frame(panel: Panel, text: str, caret: u64, cols: u64, rows: u64) -
     let left = ui.tokens.fit(before, keep, .Left)
     let gap = space - left.str_width()
     let right = if text.is_empty() {
-        paint(true, EDGE, cells("Ask for a change or type /help", gap))
+        let hint = if panel.folders.is_empty() { "Ask for a change or type / for commands" } else { "Filter folders…" }
+        paint(true, EDGE, cells(hint, gap))
     } else { cells(after, gap) }
     let rule = std.text.repeat("─", width - 2)
     let edge = paint(true, EDGE, "│")
     let prompt = paint(true, ACCENT, ">")
-    let status = status_display(panel, width - 2)
+    let status = if panel.folders.is_empty() && text.starts_with("/") && command_end(text) == text.len() {
+        paint(true, MUTED, fit_label("↑↓ browse   Tab complete   Enter select   Esc clear", width - 2))
+    } else if panel.folders.is_empty() { status_display(panel, width - 2) }
+        else { fit_label("↑↓ browse   Enter open/select   Esc cancel", width - 2) }
     let top = paint(true, EDGE, "╭$rule╮")
     let bottom = paint(true, EDGE, "╰$rule╯")
     let col = 5 + left.str_width()
@@ -419,6 +426,8 @@ priv fn input_frame(panel: Panel, text: str, caret: u64, cols: u64, rows: u64) -
 }
 
 priv struct Editor {
+    selected: u64 = 0
+    navigated: bool = false
     field: tui.TextInputState
     index: u64
     draft: str = ""
@@ -526,6 +535,16 @@ priv fn panel_loop(mut host: terminal.Host, mut ui: Console, panel: Panel) -> Op
     let queue = std.bytes.Bytes.new()
     let bytes: [u8; 4096] = [0; 4096]
     let handle = input_handle()
+    // Keep native scrollback. Raw mode can inherit ENABLE_MOUSE_INPUT.
+    if std.os.target_os() == 2u8 && handle != 0 {
+        let mode: u32 = 0
+        if terminal.HostSys.win_get_console_mode(handle, mut mode) != 0 {
+            let _ = terminal.HostSys.win_set_console_mode(handle, mode & (~0x10u32))
+        }
+    }
+    let _ = host.write("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l")
+    let extra: u64 = 0
+    let picking = !panel.folders.is_empty()
     let high: u16 = 0
     let last_cols: u64 = 0
     let last_rows: u64 = 0
@@ -540,6 +559,7 @@ priv fn panel_loop(mut host: terminal.Host, mut ui: Console, panel: Panel) -> Op
         let (frame, col) = if approval { choice_frame(panel, width) }
             else { input_frame(panel, editor.field.text(), editor.field.caret(), width, rows) }
         if last_cols != 0 && (last_cols != ui.width || last_rows != rows) {
+            extra = 0
             let anchor = resize_frame(rule, cursor, ui.width, boxed)
             if !host.write(anchor) { fail Problem { message: "Cannot resize terminal input." } }
         }
@@ -547,7 +567,22 @@ priv fn panel_loop(mut host: terminal.Host, mut ui: Console, panel: Panel) -> Op
         last_rows = rows
         rule = if boxed { std.num.min(width, PANEL_WIDTH) } else { 0 }
         cursor = col
-        if !host.write(frame) { fail Problem { message: "Cannot render terminal input." } }
+        let display = ""
+        if boxed {
+            let matches = suggestions(editor.field.text(), panel, ui.skills)
+            let count = std.num.min(matches.len(), std.num.min(6, rows - 4))
+            if count > extra {
+                extra = count
+                let lines = std.text.repeat("\r\n", count + 3)
+                display.push("\x1b8$lines\x1b[${count + 3}A\r\x1b7")
+            }
+            if extra > 0 {
+                let menu = menu_frame(matches, editor.selected, rule, count)
+                display.push("\x1b8\x1b[3B\r\x1b[J$menu")
+            }
+        }
+        display.push(frame)
+        if !host.write(display) { fail Problem { message: "Cannot render terminal input." } }
         if handle != 0 {
             read_win_keys(handle, input.wait_deadline(0), mut high, mut queue)?
         } else {
@@ -561,6 +596,16 @@ priv fn panel_loop(mut host: terminal.Host, mut ui: Console, panel: Panel) -> Op
             let ev = if report { terminal.decode_host_report(mut input, queue, now) }
                 else { terminal.decode(mut input, queue, now) }
             if ev is .None { break }
+            if !approval && ev is .Key { code, mods, kind, .. } {
+                let items = suggestions(editor.field.text(), panel, ui.skills)
+                let key = tui.KeyEvent { code, mods, kind }
+                if menu_key(mut editor, key, items, picking) is .Some(result) {
+                    if result is .Quit { return .None }
+                    if result is .Submit(value) { return .Some(value) }
+                    continue
+                }
+            }
+            if ev is .Paste { .. } { editor.selected = 0; editor.navigated = false }
             let action = dispatch_key(mut editor, ui.recall, approval, ev, queue)?
             if action is .Quit { return .None }
             if action is .Submit(reply) {

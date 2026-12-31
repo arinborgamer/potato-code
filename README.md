@@ -164,11 +164,16 @@ For hosted APIs, set the key in the process environment before starting Potato C
 
 ## Commands
 
+Type `/` to browse commands in the interactive UI. Keep typing to filter, press ↑ or ↓ to highlight a command, Tab to complete it, or Enter to run your selection. Esc clears the input. Scroll back using your terminal’s normal mouse wheel.
+
+Use `/repo` to browse folders. Type to filter, choose `..` to go up, or open a folder and select **Work here**. Esc cancels. To jump directly, enter a path such as `/cd "../my project"` or `/cd C:\Projects`. Switching starts a fresh chat, clears approvals and reloads project instructions, skills and MCP configuration. Your previous saved sessions remain available when you return.
+
 Enter one prompt or command per line. In agent mode, short greetings such as `hi` and `hello!` receive a local reply. They do not start inference, call tools or enter saved history. A message such as `hi, explain this project` goes to the model. Use `--no-tools` for direct chat, including greetings.
 
 | Command | Effect |
 | --- | --- |
 | `/help` | List the commands and permission rules. |
+| `/repo [path]` · `/cd [path]` | Browse or switch folders. Without a path, piped input prints the current folder and repository. |
 | `/status` | Inspect project, branch, provider, model, session ID, approvals and context use. |
 | `/permissions` · `/permissions reset` | Inspect or revoke standing tool approvals without clearing the chat. |
 | `/reload` | Refresh instructions, Git status, skills and memory from disk without summarizing. |

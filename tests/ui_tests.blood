@@ -1,5 +1,35 @@
 namespace potato_code
 
+test "Slash menu filters, wraps, completes and leaves command arguments alone" {
+    let ed = new_editor([])
+    let panel = Panel { models: true, stop: true }
+    let items = suggestions("/mo", panel, [])
+    assert items.len() == 2 && items[0].name == "/model"
+    assert suggestions("/model tiny", panel, []).is_empty()
+    assert suggestions("/stop", Panel {}, []).is_empty()
+    assert suggestions("fix /src", panel, []).is_empty()
+    ed.field.set_text("/mo")
+    let _ = menu_key(mut ed, tui.KeyEvent { code: terminal.KEY_UP }, items, false)
+    assert ed.selected == 1
+    let _ = menu_key(mut ed, tui.KeyEvent { code: terminal.KEY_TAB }, items, false)
+    assert ed.field.text() == "/models"
+    assert menu_frame(items, 1, 24, 1).contains("/models")
+}
+
+test "Folder browser filters and cancels without turning paths into model prompts" {
+    let ed = new_editor([])
+    let panel = Panel { folders: [".", "..", "My Project", "vendor"] }
+    let items = suggestions("PRO", panel, [])
+    assert items.len() == 1 && items[0].name == "My Project"
+    assert menu_key(mut ed, tui.KeyEvent { code: terminal.KEY_ENTER }, items, true) is .Some(.Submit(path)) && path == "My Project"
+    assert menu_key(mut ed, tui.KeyEvent { code: terminal.KEY_ESCAPE }, items, true) is .Some(.Quit)
+    assert folder_command("/cd ..") && ends_watch("/repo\tother") && !folder_command("/report")
+    assert !starts_request("i wana work on a different folder", console(), [])
+    assert reserved_command("repo") && reserved_command("cd")
+    assert folder_path("base", "\"two words\"", "home")? == std.path.join("base", "two words")
+    assert folder_path("base", "~", "home")? == "home"
+}
+
 test "Activity distinguishes text, file edits and other potentially mutating tools" {
     assert activity_label(Activity {}).contains("No tools called")
     assert activity_label(Activity { calls: 2, edits: 1 }).contains("EditFile calls: 1")

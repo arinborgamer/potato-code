@@ -667,6 +667,46 @@ Full on-demand procedure 🥔
     }
 }
 
+function Test-FolderSwitch {
+    $first = [IO.Directory]::CreateDirectory((Join-Path $sandbox 'first repo')).FullName
+    $second = [IO.Directory]::CreateDirectory((Join-Path $sandbox 'second repo')).FullName
+    foreach ($folder in @($first,$second)) {
+        git -C $folder init -q
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot initialize folder fixture' }
+        [IO.File]::WriteAllText((Join-Path $folder 'AGENTS.md'), (Split-Path $folder -Leaf), $utf8)
+        [IO.File]::WriteAllText((Join-Path $folder 'note.txt'), 'alpha', $utf8)
+    }
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $url = "http://127.0.0.1:$($listener.LocalEndpoint.Port)"
+    $opts = @('--provider','openai','--base-url',$url)
+    $client = Start-Client $opts @('first task','always',"/cd $second",'second task','n',"/repo $first",'/resume','/quit') $true $first
+    $req = $null
+    try {
+        foreach ($label in 'first','second') {
+            $req = Receive-Request $listener $client
+            $messages = $req.Body.messages
+            Confirm-Result ($messages.Count -eq 2 -and $messages[0].content.Contains("$label repo") -and $messages[1].content -eq "$label task") 'folder context or history leak'
+            Start-Response $req
+            Send-Call $req $false 0 EditFile @{path='note.txt';old_str='alpha';new_str='beta'}
+            Complete-Response $req $false $true
+            $req = Receive-Request $listener $client
+            Start-Response $req
+            Send-Text $req $false 'done'
+            Complete-Response $req $false $false
+        }
+        $result = Read-Result $client
+        Confirm-Result ($result.Code -eq 0 -and $result.Text.Contains('Resumed ')) "folder resume $($result.ErrorText)"
+        Confirm-Result ([IO.File]::ReadAllText((Join-Path $first 'note.txt')) -eq 'beta') 'first edit missing'
+        Confirm-Result ([IO.File]::ReadAllText((Join-Path $second 'note.txt')) -eq 'alpha') 'approval leaked across folders'
+        Write-Host 'PASS  directory switch isolates instructions, chat, edits and approvals, then restores the saved chat'
+    } finally {
+        if ($req) { $req.Socket.Dispose() }
+        $listener.Stop()
+        Stop-Client $client
+    }
+}
+
 function Test-Subdirectory {
     $folder = [IO.Directory]::CreateDirectory((Join-Path $dir 'pkg/inside')).FullName
     # Git groups a wholly untracked directory as one row. Stage a sibling so
@@ -751,6 +791,12 @@ try {
     Test-Invocation @('--provider','ollama') 0 'Cleared repository memory' @("/memory`t  clear",'/quit')
     Test-Invocation @('--provider','ollama') 0 'Model local-test' @("/model`tlocal-test",'/exit')
     Test-Invocation @('--provider','ollama') 1 'No matching session' @('/resume missing')
+    Test-Invocation @('--provider','ollama') 0 'Use /repo to browse' @('i wana work on a different folder','/quit')
+    Test-Invocation @('--provider','ollama') 1 'Cannot open' @('/cd nonexistent-folder')
+    $other = [IO.Directory]::CreateDirectory((Join-Path $sandbox 'Garden 🥔')).FullName
+    Test-Invocation @('--provider','ollama') 0 'Standing approvals reset' @('/cd "../Garden 🥔"','/repo','/quit')
+    Test-Invocation @('--provider','ollama') 0 'Garden 🥔' @("/repo $other",'/status','/quit')
+    Test-FolderSwitch
     Test-Conversation anthropic $true
     Test-Conversation openai $true
     Test-Conversation ollama $true

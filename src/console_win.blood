@@ -7,7 +7,14 @@ namespace potato_code
 @repr(transparent)
 priv struct ConsoleHandle { priv addr: u64 }
 
+@repr(C)
+priv struct DirectoryPath { units: [u16; 4096] }
+
 priv extern service ConsoleHandles {
+    @target(os: "windows")
+    fn win_dir(mut path: DirectoryPath) -> i32 = "SetCurrentDirectoryW";
+    @target(os: "linux", os: "macos")
+    fn unix_dir(path: std.ffi.CStr) -> i32 = "chdir";
     @target(os: "windows")
     fn standard(which: i32) -> Option<ConsoleHandle> = "GetStdHandle";
 }

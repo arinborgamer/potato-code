@@ -88,7 +88,7 @@ priv fn read_metadata(parent: str, folder: str) -> Skill
 priv fn reserved_command(name: str) -> bool {
     let names: Vec<str> = ["quit", "exit", "stop", "help", "status", "reload", "permissions",
         "providers", "mcp", "skills", "context", "autocompact", "compact", "sessions", "resume",
-        "models", "model", "memory", "clear", "new"]
+        "models", "model", "memory", "clear", "new", "cd", "repo"]
     names.contains(name)
 }
 

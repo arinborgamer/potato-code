@@ -47,6 +47,8 @@ test "Glob applies nested ignore negation and ancestor rules and returns sorted 
             std.sys.write_text(path, "text")?
         }
         let all = execute(mut ui, "Glob", r#"{"pattern":"**/*.blood","path":"."}"#)
+        let top = execute(mut ui, "Glob", r#"{"pattern":".","path":"./"}"#)
+        assert !top.failed && top.text.contains("src/") && !top.text.contains("build/")
         assert !all.failed
         assert all.text == "a.blood\nsrc/good.blood\nsrc/nested/use.blood"
         assert listing("*.blood", "src", false)? == "src/good.blood\nsrc/nested/use.blood"
