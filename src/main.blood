@@ -1,7 +1,7 @@
 namespace potato_code
 
 @derive(cli.Command)
-@cli.Command(name: "potato-code", version: "1.0.2", about: "Potato Code — a coding assistant for the current directory.", after_help: "Use /help or /providers at the prompt. EditFile, Bash, SaveMemory and MCP ask for approval.\nKeys: ANTHROPIC_API_KEY, OPENAI_API_KEY, NVIDIA_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY or CUSTOM_API_KEY.\nLocal Ollama requires no key. Custom servers can also use CUSTOM_BASE_URL and CUSTOM_MODEL.")
+@cli.Command(name: "potato-code", version: "1.0.3", about: "Potato Code — a coding assistant for the current directory.", after_help: "Use /help or /providers at the prompt. EditFile, Bash, SaveMemory and MCP ask for approval.\nKeys: ANTHROPIC_API_KEY, OPENAI_API_KEY, NVIDIA_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY or CUSTOM_API_KEY.\nLocal Ollama requires no key. Custom servers can also use CUSTOM_BASE_URL and CUSTOM_MODEL.")
 pub struct Options {
     @cli.Command(help: "anthropic, openai, ollama, nvidia (nim), groq, openrouter or custom. Default: Anthropic, or Ollama in a terminal without an Anthropic key or URL override")
     provider: Option<str>
@@ -74,12 +74,15 @@ priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Ve
     let name = prompt[..end].clone()
     let arg = prompt[end..].trim()
     if !arg.is_empty() {
-        for simple in ["/help", "/providers", "/mcp", "/skills", "/context", "/sessions", "/status", "/reload", "/models", "/new", "/clear"] {
+        for simple in ["/help", "/providers", "/mcp", "/skills", "/context", "/sessions", "/status", "/reload", "/models", "/new", "/clear", "/pwd"] {
             if name == simple { fail Problem { message: "Use $name with no arguments." } }
         }
     }
     if name == "/help" {
         output(help_text(ui, cfg))?
+    } else if name == "/pwd" {
+        let cwd = std.path.resolve(".") ?? fail Problem { message: "Cannot read the current path." }
+        output("${visible(cwd, false)}\n")?
     } else if name == "/providers" {
         output("Start with --provider <name> and optionally --model <id>.\n")?
         output("ollama       local tool-capable model, no key\nanthropic    ANTHROPIC_API_KEY\nopenai       OPENAI_API_KEY\n")?
@@ -99,7 +102,7 @@ priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Ve
         output("${provider_name(cfg.provider)} / ${model_label(cfg)} ($mode)\n")?
         output("Project ${visible(ui.project.root, false)} | ${git_branch(ui.project.git)}\n")?
         if !ui.project.prefix.is_empty() {
-            let dir = std.path.join(ui.project.root, ui.project.prefix)
+            let dir = working_folder(ui.project)
             output("Folder  ${visible(dir, false)}\n")?
         }
         output("Session ${ui.session.id} | ${ui.trusted.len()} standing approvals\n")?
@@ -257,7 +260,7 @@ priv fn repl(opts: Options) -> u8
         if prompt == "/quit" || prompt == "/exit" { break }
         if folder_command(prompt) {
             let arg = prompt[command_end(prompt)..].trim()
-            let dest = folder_target(mut ui, arg, tty) catch {
+            let dest = folder_target(mut ui, arg, tty, prompt[..command_end(prompt)] == "/mkdir") catch {
                 Problem { message } => {
                     std.sys.Stdio.eprintln("Potato Code: ${visible(message, false)}")
                     if !tty { return 1 }
@@ -266,7 +269,9 @@ priv fn repl(opts: Options) -> u8
                 }
             }
             if dest is .Some(path) {
+                let previous = std.path.resolve(".") ?? fail Problem { message: "Cannot read the current path." }
                 if change_folder(path) {
+                    ui.previous = move previous
                     // Once cwd changes, any initialization failure must stop this
                     // client rather than dispatch against stale workspace state.
                     ui.project = discover()?
@@ -364,7 +369,7 @@ priv fn dispatch(opts: Options, mut ui: Console, mut cfg: Config, mut history: V
     cfg.interactive = ui.rich
     try {
         if folder_question(prompt) {
-            output("Use /repo to browse folders or /cd <path> to switch directly. A new chat starts in that folder.\n")?
+            output("Use /repo to browse, /cd <path> to switch or /mkdir <path> to create and enter a folder. /pwd shows your path. Switching starts a fresh chat.\n")?
         } else if local_greeting(prompt, cfg) {
             output("Hi! What would you like to work on? Type /help for commands.\n")?
         } else if prompt.starts_with("/") {

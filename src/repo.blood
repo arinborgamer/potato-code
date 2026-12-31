@@ -10,6 +10,13 @@ priv struct Project {
     git: str = ""
 }
 
+priv fn working_folder(project: Project) -> str {
+    if project.prefix.is_empty() { return project.root.clone() }
+    let path = std.path.join(project.root, project.prefix)
+    if std.os.target() is .Windows { return path.replace("/", "\\") }
+    path
+}
+
 priv service GitInfo {
     fn status() -> str
 }

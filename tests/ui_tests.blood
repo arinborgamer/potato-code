@@ -26,8 +26,36 @@ test "Folder browser filters and cancels without turning paths into model prompt
     assert folder_command("/cd ..") && ends_watch("/repo\tother") && !folder_command("/report")
     assert !starts_request("i wana work on a different folder", console(), [])
     assert reserved_command("repo") && reserved_command("cd")
-    assert folder_path("base", "\"two words\"", "home")? == std.path.join("base", "two words")
+    assert folder_path("base", "\"two words\"", "home")? == std.path.join_in(std.path.host_flavor(), "base", "two words")
     assert folder_path("base", "~", "home")? == "home"
+}
+
+test "Picker accepts pasted paths and selects the exact folder ahead of substring matches" {
+    if std.os.target() is .Windows {
+        assert working_folder(Project { root: "C:\\Users", prefix: "one/source" }) == "C:\\Users\\one\\source"
+    } else {
+        assert working_folder(Project { root: "/home", prefix: "one/source" }) == "/home/one/source"
+    }
+    let panel = Panel { folders: [".", "..", "/mkdir", "another demo", "demo"] }
+    assert suggestions("demo", panel, [])[0].name == "demo"
+    assert suggestions("../new project", panel, [])[0].name == "../new project"
+    assert suggestions("/mkdir docs", panel, [])[0].hint == "Create and open"
+    assert suggestions("/pwd", Panel { creating: true }, []).is_empty()
+    assert reserved_command("mkdir") && reserved_command("pwd") && ends_watch("/mkdir demo")
+    assert folder_question("How do I change the path?") && !folder_question("change the path in src/ui.blood")
+    assert (try folder_path("base", "\"unclosed", "home")).is_err()
+}
+
+test "Creating folders keeps existing files intact and rejects repeated creation" {
+    provide { std.sys.MemFs } {
+        let dir = make_folder("project/new folder")?
+        assert std.sys.Fs.stat(dir)?.kind is .Dir
+        assert (try make_folder(dir)).is_err()
+        std.sys.write_text("project/note", "existing")?
+        assert (try make_folder("project/note")).is_err()
+        assert (try open_folder("project/note")).is_err()
+        assert std.sys.Fs.read_text("project/note")? == "existing"
+    }
 }
 
 test "Activity distinguishes text, file edits and other potentially mutating tools" {
@@ -72,7 +100,7 @@ test "Welcome and input boxes measure terminal cells and keep controls out of mo
     let cfg = demo_config(.OpenAI)
     cfg.model = "garden-模型"
     let wide = welcome(ui, cfg, 82, false)
-    for part in ["╭", "╰", "Potato Code v1.0.2", "garden-模型", "openai", "東京", "main",
+    for part in ["╭", "╰", "Potato Code v1.0.3", "garden-模型", "openai", "東京", "main",
         "AGENTS.md 1", "MEMORY.md 4", "Skills 0"] {
         assert wide.contains(part)
     }

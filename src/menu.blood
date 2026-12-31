@@ -10,6 +10,8 @@ priv fn catalog_commands(panel: Panel) -> Vec<Suggestion> {
     let commands: Vec<Suggestion> = []
     commands.push(Suggestion { name: "/repo", hint: "Browse folders and switch projects", group: "Workspace" })
     commands.push(Suggestion { name: "/cd", hint: "Switch directly with /cd <path>" })
+    commands.push(Suggestion { name: "/mkdir", hint: "Create a folder and work there" })
+    commands.push(Suggestion { name: "/pwd", hint: "Print the current folder path" })
     commands.push(Suggestion { name: "/status", hint: "Show project, model and session" })
     commands.push(Suggestion { name: "/reload", hint: "Refresh instructions, skills and memory" })
     commands.push(Suggestion { name: "/help", hint: "Show all commands and shortcuts" })
@@ -46,12 +48,24 @@ priv fn help_text(ui: Console, cfg: Config) -> str {
 
 priv fn suggestions(text: str, panel: Panel, skills: Vec<Skill>) -> Vec<Suggestion> {
     let matches: Vec<Suggestion> = []
+    if panel.creating { return matches }
     if !panel.folders.is_empty() {
         let filter = text.ascii_lower_str()
         for entry in panel.folders {
+            if entry == "/mkdir" && !filter.is_empty() && filter != "/mkdir" { continue }
             if !entry.ascii_lower_str().contains(filter) { continue }
-            let hint = if entry == "." { "Work here" } else if entry == ".." { "Parent folder" } else { "Open folder" }
+            let hint = if entry == "." { "Work here" } else if entry == ".." { "Parent folder" }
+                else if entry == "/mkdir" { "New folder" } else { "Open folder" }
+            if !filter.is_empty() && entry == text {
+                matches.clear()
+                matches.push(Suggestion { name: entry.clone(), hint })
+                return matches
+            }
             matches.push(Suggestion { name: entry.clone(), hint })
+        }
+        if matches.is_empty() && !text.is_empty() {
+            let hint = if text.starts_with("/mkdir ") { "Create and open" } else { "Open typed path" }
+            matches.push(Suggestion { name: text.clone(), hint })
         }
     } else if text.starts_with("/") && text.len() <= 128 && command_end(text) == text.len() {
         for item in catalog_commands(panel) {
@@ -105,7 +119,7 @@ priv fn menu_frame(items: Vec<Suggestion>, selected: u64, width: u64, count: u64
         let room = width - 3
         let label = std.num.min(room, std.num.max(16, std.num.min(room / 2, row.name.str_width() + 2)))
         let style = if i == selected { ACCENT } else { "1" }
-        out.push("\r\n${paint(true, style, mark)}${paint(true, style, cells(row.name, label))}")
+        out.push("\r\n${paint(true, style, mark)}${paint(true, style, cells(visible(row.name, false), label))}")
         if room > label { out.push(paint(true, MUTED, fit_label(row.hint, room - label))) }
     }
     out

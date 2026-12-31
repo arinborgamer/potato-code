@@ -2,7 +2,7 @@ namespace potato_code
 
 priv fn folder_command(text: str) -> bool {
     let name = text[..command_end(text)]
-    name == "/cd" || name == "/repo"
+    name == "/cd" || name == "/repo" || name == "/mkdir"
 }
 
 priv fn folder_question(text: str) -> bool {
@@ -11,7 +11,9 @@ priv fn folder_question(text: str) -> bool {
     let request = lower.strip_suffix("?") ?? lower.clone()
     for prefix in ["", "i want to ", "how do i ", "can i "] {
         for action in ["change folder", "change folders", "switch folders", "change directory",
-            "switch projects", "switch repos", "work on a different folder", "work in a different folder"] {
+            "switch projects", "switch repos", "work on a different folder", "work in a different folder",
+            "change path", "change the path", "add a new folder", "create a folder", "create a new folder",
+            "make a folder", "make a new folder", "switch to another folder", "change the working directory"] {
             if request == "$prefix$action" { return true }
         }
     }
@@ -40,24 +42,63 @@ priv fn folder_path(base: str, raw: str, home: str) -> str fails { Problem } {
         path = path[1..path.len() - 1].clone()
     }
     if path.is_empty() || visible(path, false) != path {
-        fail Problem { message: "Use /cd <folder> or /repo to browse." }
+        fail Problem { message: "Enter a non-empty folder path without control characters." }
+    }
+    if path.starts_with("\"") || path.starts_with("'") {
+        fail Problem { message: "Close the quote around the folder path." }
     }
     if path == "~" { return home.clone() }
     if path.starts_with("~/") || path.starts_with("~\\") { return std.path.join(home, path[2..].clone()) }
     if std.path.is_abs_in(std.path.host_flavor(), path) { return path }
-    std.path.join(base, path)
+    std.path.join_in(std.path.host_flavor(), base, path)
 }
 
-priv fn folder_target(mut ui: Console, arg: str, tty: bool) -> Option<str>
+priv fn open_folder(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let dest = std.path.resolve(path) ?? fail Problem { message: "Cannot open $path. Use /mkdir <path> to create a folder." }
+    let info = std.sys.Fs.stat(dest) ?? fail Problem { message: "Cannot open $path. Check the path or use /mkdir <path>." }
+    if !(info.kind is .Dir) { fail Problem { message: "That path is a file. Choose a folder." } }
+    dest
+}
+
+priv fn make_folder(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    if std.sys.Fs.exists(path) ?? false {
+        fail Problem { message: "Path already exists. Use /cd to enter an existing folder." }
+    }
+    std.sys.Fs.make_dir_all(path) catch {
+        std.sys.IoError { kind, .. } => fail Problem { message: "Cannot create $path ($kind). Check the name and permissions." }
+    }
+    open_folder(path)?
+}
+
+priv fn create_target(mut ui: Console, base: str, home: str, arg: str, tty: bool) -> Option<str>
+    needs { std.sys.Fs, std.sys.Stdio, PanelInput } fails { Problem } {
+    let name = arg.clone()
+    if name.is_empty() {
+        if !tty { fail Problem { message: "Use /mkdir <path> to create and enter a folder." } }
+        output("New folder in ${visible(base, false)}\n")?
+        let answer = if ui.rich { PanelInput.read(mut ui, Panel { creating: true })? }
+            else { output("New folder name (blank cancels): ")?; read_line(mut ui)? }
+        name = answer ?? return .None
+        if name.trim().is_empty() { return .None }
+    }
+    let path = folder_path(base, name, home)?
+    let dest = make_folder(path)?
+    output("Created folder ${visible(dest, false)}\n")?
+    .Some(dest)
+}
+
+priv fn folder_target(mut ui: Console, arg: str, tty: bool, create: bool) -> Option<str>
     needs { std.sys.Fs, std.sys.Stdio, PanelInput } fails { Problem } {
     let cwd = std.path.resolve(".") ?? fail Problem { message: "Cannot determine current folder." }
     let home = std.path.parent_in(std.path.host_flavor(), ui.project.home) ?? cwd.clone()
     let current = cwd.clone()
+    if create { return create_target(mut ui, cwd, home, arg, tty)? }
     if !arg.is_empty() {
-        let path = folder_path(cwd, arg, home)?
-        let dest = std.path.resolve(path) ?? fail Problem { message: "Cannot open $path. Check the folder path." }
-        let info = std.sys.Fs.stat(dest) ?? fail Problem { message: "Cannot open $path." }
-        if !(info.kind is .Dir) { fail Problem { message: "Select a folder, not a file." } }
+        let path = if arg == "-" {
+            if ui.previous.is_empty() { fail Problem { message: "No previous folder in this session." } }
+            ui.previous.clone()
+        } else { folder_path(cwd, arg, home)? }
+        let dest = open_folder(path)?
         if dest != cwd { return .Some(dest) }
     }
     let here = visible(cwd, false)
@@ -69,7 +110,9 @@ priv fn folder_target(mut ui: Console, arg: str, tty: bool) -> Option<str>
         let .Some(line) = read_line(mut ui)? else { return .None }
         if line.trim().is_empty() { return .None }
         let path = folder_path(cwd, line, home)?
-        return .Some(std.path.resolve(path) ?? fail Problem { message: "Cannot open $path." })
+        let dest = open_folder(path)?
+        if dest == cwd { return .None }
+        return .Some(dest)
     }
     loop {
         let entries = std.sys.Fs.list(current) ?? fail Problem { message: "Cannot list $current." }
@@ -80,7 +123,7 @@ priv fn folder_target(mut ui: Console, arg: str, tty: bool) -> Option<str>
             }
         }
         dirs.sort()
-        let items: Vec<str> = [".", ".."]
+        let items: Vec<str> = [".", "..", "/mkdir"]
         for dir in dirs { items.push(dir.clone()) }
         let label = paint(true, ACCENT, "Choose folder")
         let shown = visible(current, false)
@@ -91,7 +134,12 @@ priv fn folder_target(mut ui: Console, arg: str, tty: bool) -> Option<str>
             if current == cwd { return .None }
             return .Some(current)
         }
-        let path = std.path.join(current, choice)
-        current = std.path.resolve(path) ?? fail Problem { message: "Cannot open $path." }
+        if choice == "/mkdir" || choice.starts_with("/mkdir ") {
+            return create_target(mut ui, current, home, choice[6..].trim(), tty)?
+        }
+        let path = if choice.contains("/") || choice.contains("\\") || choice == "~" || choice.starts_with("\"") {
+            folder_path(current, choice, home)?
+        } else { std.path.join_in(std.path.host_flavor(), current, choice) }
+        current = open_folder(path)?
     }
 }

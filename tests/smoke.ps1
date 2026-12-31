@@ -763,7 +763,7 @@ function Test-Subdirectory {
 
 [void][IO.Directory]::CreateDirectory($dir)
 try {
-    Test-Invocation @('--version') 0 '1.0.2'
+    Test-Invocation @('--version') 0 '1.0.3'
     Test-Invocation @('--provider','ollama','--base-url','http://127.0.0.1:1') 0 'Hi! What would you like' @('hi','/exit')
     Test-Invocation @('--provider','ollama') 1 'Use /sessions with no arguments' @('/sessions bad')
     Test-Invocation @('--help') 0 '--base-url'
@@ -796,6 +796,14 @@ try {
     $other = [IO.Directory]::CreateDirectory((Join-Path $sandbox 'Garden 🥔')).FullName
     Test-Invocation @('--provider','ollama') 0 'Standing approvals reset' @('/cd "../Garden 🥔"','/repo','/quit')
     Test-Invocation @('--provider','ollama') 0 'Garden 🥔' @("/repo $other",'/status','/quit')
+    Test-Invocation @('--provider','ollama') 0 'Created folder' @('/mkdir "../New 🥔/app folder"','/pwd','/quit')
+    $created = Join-Path $sandbox 'New 🥔/app folder'
+    Confirm-Result ([IO.Directory]::Exists($created)) 'nested directory actually created'
+    Test-Invocation @('--provider','ollama') 1 'already exists' @("/mkdir $created")
+    Test-Invocation @('--provider','ollama') 1 'No previous folder' @('/cd -')
+    Test-Invocation @('--provider','ollama') 0 $dir @("/cd $created",'/cd -','/pwd','/quit')
+    Test-Invocation @('--provider','ollama') 1 'Use /mkdir' @('/mkdir')
+    Test-Invocation @('--provider','ollama') 0 'Use /repo' @('how do i change the path?','/quit')
     Test-FolderSwitch
     Test-Conversation anthropic $true
     Test-Conversation openai $true
