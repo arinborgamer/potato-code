@@ -51,21 +51,26 @@ priv fn read_line(mut ui: Console) -> Option<str> needs { std.sys.Stdio } fails 
         let end = ui.input.len()
         for i in start..end {
             if ui.input.view_of()[i] == '\n' {
-                if i > INPUT_LIMIT { fail Problem { message: "Input line exceeds 256 KiB." } }
-                let s = ui.input.to_str_range(0, i) catch {
+                let size = if i > 0 && ui.input.view_of()[i - 1] == '\r' { i - 1 } else { i }
+                if size > INPUT_LIMIT { fail Problem { message: "Input line exceeds 256 KiB." } }
+                let s = ui.input.to_str_range(0, size) catch {
                     std.Malformed { .. } => fail Problem { message: "Expected UTF-8 input." }
                 }
                 ui.input.consume(i + 1)
                 return .Some(s.trim_end())
             }
         }
-        if end > INPUT_LIMIT { fail Problem { message: "Input line exceeds 256 KiB." } }
+        // A Windows line ending can straddle two reads at the exact byte limit.
+        if end > INPUT_LIMIT && (end != INPUT_LIMIT + 1 || ui.input.view_of()[end - 1] != '\r') {
+            fail Problem { message: "Input line exceeds 256 KiB." }
+        }
         start = end
         let n = std.sys.Stdio.read_in(mut ui.input) catch {
             std.sys.IoError { .. } => fail Problem { message: "Cannot read terminal input." }
         }
         if n == 0 {
             if end == 0 { return .None }
+            if end > INPUT_LIMIT { fail Problem { message: "Input line exceeds 256 KiB." } }
             let last = ui.input.to_str() catch {
                 std.Malformed { .. } => fail Problem { message: "Expected UTF-8 input." }
             }

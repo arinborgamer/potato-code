@@ -22,8 +22,15 @@ priv fn provider_name(provider: Provider) -> str {
     }
 }
 
+priv fn select_default_provider(mut opts: Options, tty: bool) needs { std.sys.Env } {
+    if tty && opts.provider.is_none() && opts.base_url.is_none() && opts.endpoint.is_none()
+        && (std.sys.Env.var("ANTHROPIC_API_KEY") ?? "").trim().is_empty() {
+        opts.provider = .Some("ollama")
+    }
+}
+
 priv fn provider_for(opts: Options) -> Provider fails { Problem } {
-    let id = opts.provider.ascii_lower_str()
+    let id = (opts.provider ?? "anthropic").ascii_lower_str()
     if id != "custom" && (opts.api_format.is_some() || opts.auth.is_some() || opts.endpoint.is_some()) {
         fail Problem { message: "Use --provider custom with --api-format, --auth or --endpoint." }
     }

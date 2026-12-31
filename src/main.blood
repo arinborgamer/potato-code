@@ -3,8 +3,8 @@ namespace potato_code
 @derive(cli.Command)
 @cli.Command(name: "potato-code", version: "1.0.2", about: "Potato Code — a coding assistant for the current directory.", after_help: "Use /help or /providers at the prompt. EditFile, Bash, SaveMemory and MCP ask for approval.\nKeys: ANTHROPIC_API_KEY, OPENAI_API_KEY, NVIDIA_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY or CUSTOM_API_KEY.\nLocal Ollama requires no key. Custom servers can also use CUSTOM_BASE_URL and CUSTOM_MODEL.")
 pub struct Options {
-    @cli.Command(help: "anthropic, openai, ollama, nvidia (nim), groq, openrouter or custom", default: "anthropic")
-    provider: str
+    @cli.Command(help: "anthropic, openai, ollama, nvidia (nim), groq, openrouter or custom. Default: Anthropic, or Ollama in a terminal without an Anthropic key or URL override")
+    provider: Option<str>
     @cli.Command(help: "Provider model ID")
     model: Option<str>
     @cli.Command(long: "base-url", help: "API root or versioned base URL")
@@ -65,9 +65,14 @@ priv fn start_chat(opts: Options, mut ui: Console, mut cfg: Config) -> Vec<str>
 
 priv const HELP: str = "Enter a task on one line. /quit exits.\n/context shows token usage. /autocompact <tokens|off> changes the threshold.\n/compact [focus] summarizes the conversation and reloads repository context.\n/sessions lists saved IDs. /model <name> switches model. /clear starts a fresh session.\n/memory shows preferences. /memory clear removes them from local memory.\nReadFile, Grep and Glob can share workspace data with the provider.\nEditFile, Bash and SaveMemory ask first. 'always' trusts that tool until /clear or exit.\n"
 
+// The unload watcher and the dispatcher must agree on where a command ends.
+priv fn command_end(prompt: str) -> u64 {
+    std.num.min(prompt.find(" ") ?? prompt.len(), prompt.find("\t") ?? prompt.len())
+}
+
 priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Vec<str>, prompt: str)
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, LlmClient, Shell, McpClient, PanelInput, LocalModels } fails { Problem } {
-    let end = prompt.find(" ") ?? prompt.len()
+    let end = command_end(prompt)
     let name = prompt[..end].clone()
     let arg = prompt[end..].trim()
     if !arg.is_empty() {
@@ -108,7 +113,7 @@ priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Ve
         output("Project ${visible(ui.project.root, false)} | ${git_branch(ui.project.git)}\n")?
         output("Session ${ui.session.id} | ${ui.trusted.len()} standing approvals\n")?
         output(usage(cfg, history))?
-    } else if prompt == "/permissions reset" {
+    } else if name == "/permissions" && arg == "reset" {
         ui.trusted.clear()
         output("Revoked standing approvals. Conversation kept.\n")?
     } else if name == "/permissions" {
@@ -167,7 +172,7 @@ priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Ve
         if trigger(cfg) > cfg.window { cfg.threshold = .None }
         ui.stalls = 0
         output("Model $selected\n")?
-    } else if prompt == "/memory clear" {
+    } else if name == "/memory" && arg == "clear" {
         write_memory(ui.project, "")?
         reload_context(mut ui, mut cfg)?
         output("Cleared repository memory.\n")?
@@ -311,14 +316,17 @@ priv fn local_greeting(prompt: str, cfg: Config) -> bool {
 priv fn starts_request(prompt: str, ui: Console, history: Vec<str>) -> bool {
     if prompt.is_empty() { return false }
     if !prompt.starts_with("/") { return true }
-    let name = prompt[..prompt.find(" ") ?? prompt.len()]
+    let name = prompt[..command_end(prompt)]
     if name == "/compact" { return !history.is_empty() }
     !ends_watch(prompt) && name.len() > 1 && skill_index(ui.skills, name[1..]).is_some()
 }
 
 priv fn ends_watch(prompt: str) -> bool {
-    prompt == "/quit" || prompt == "/exit" || prompt == "/stop" || prompt.starts_with("/model ")
-        || prompt == "/resume" || prompt.starts_with("/resume ")
+    if !prompt.starts_with("/") { return false }
+    let end = command_end(prompt)
+    let name = prompt[..end]
+    prompt == "/quit" || prompt == "/exit" || prompt == "/stop" || name == "/resume"
+        || (name == "/model" && end < prompt.len())
 }
 
 priv fn dispatch(opts: Options, mut ui: Console, mut cfg: Config, mut history: Vec<str>, prompt: str, tty: bool) -> bool
@@ -350,9 +358,7 @@ priv fn run_client() -> u8
         McpClient, PanelInput, LocalModels, std.sys.Process, std.os.Libc } {
     let args = std.os.args()
     let opts = cli.parse<Options>(args) catch { usage => return cli.report(move usage) }
-    if (args.is_empty() || (args.len() == 1 && opts.no_color)) && std.sys.Stdio.is_tty(0) && (std.sys.Env.var("ANTHROPIC_API_KEY") ?? "").trim().is_empty() {
-        opts.provider = "ollama"
-    }
+    select_default_provider(mut opts, std.sys.Stdio.is_tty(0))
     repl(opts) catch {
         Problem { message } => {
             std.sys.Stdio.eprintln("Potato Code: $message")

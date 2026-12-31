@@ -235,6 +235,18 @@ test "Windows regression explicit newline conversions are visible before approva
     }
 }
 
+test "A split CRLF at exactly 256 KiB accepts the line and preserves the next input" {
+    provide { std.sys.Stdio.Capture } {
+        let ui = console()
+        let exact = std.text.repeat("x", INPUT_LIMIT)
+        ui.input.push_str(exact)
+        ui.input.push_str("\r")
+        std.sys.Stdio.Capture.feed_text("\n/quit\r\n")
+        assert (read_line(mut ui)? ?? "") == exact
+        assert (read_line(mut ui)? ?? "") == "/quit"
+    }
+}
+
 test "A newline at the end of an oversized read does not defeat the input limit" {
     provide { std.sys.Stdio.Capture } {
         let ui = console()

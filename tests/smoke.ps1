@@ -747,6 +747,9 @@ try {
     Test-Invocation @('--provider','ollama') 0 'standing approvals' @('/status','/exit')
     Test-Invocation @('--provider','ollama') 0 'Reloaded instructions' @('/reload','/exit')
     Test-Invocation @('--provider','ollama') 0 'No standing approvals' @('/permissions reset','/permissions','/quit')
+    Test-Invocation @('--provider','ollama') 0 'Revoked standing approvals' @('/permissions    reset','/exit')
+    Test-Invocation @('--provider','ollama') 0 'Cleared repository memory' @("/memory`t  clear",'/quit')
+    Test-Invocation @('--provider','ollama') 0 'Model local-test' @("/model`tlocal-test",'/exit')
     Test-Invocation @('--provider','ollama') 1 'No matching session' @('/resume missing')
     Test-Conversation anthropic $true
     Test-Conversation openai $true

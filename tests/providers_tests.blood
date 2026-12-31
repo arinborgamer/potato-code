@@ -1,5 +1,26 @@
 namespace potato_code
 
+test "Interactive flags preserve local defaults without overriding explicit providers or endpoints" {
+    provide { std.sys.Env.Test } {
+        for args in ["--resume", "--session missing", "--no-tools --color", "--model tiny"] {
+            let opts = cli.parse<Options>(args.split(" "))?
+            select_default_provider(mut opts, true)
+            assert provider_for(opts)? is .Ollama
+        }
+        for args in ["--provider anthropic --resume", "--base-url https://example.org"] {
+            let opts = cli.parse<Options>(args.split(" "))?
+            select_default_provider(mut opts, true)
+            assert provider_for(opts)? is .Anthropic
+        }
+        let piped = cli.parse<Options>(["--resume"])?
+        select_default_provider(mut piped, false)
+        assert provider_for(piped)? is .Anthropic
+        std.sys.Env.Test.set("ANTHROPIC_API_KEY", "test-key")
+        select_default_provider(mut piped, true)
+        assert provider_for(piped)? is .Anthropic
+    }
+}
+
 test "Provider presets isolate keys and normalize the NIM aliases" {
     provide { std.sys.Env.Test } {
         std.sys.Env.Test.set("OPENAI_API_KEY", "not-for-other-hosts")

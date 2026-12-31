@@ -143,6 +143,8 @@ test "Windows cleanup watches inference, not local commands or empty compaction"
     let ui = console()
     assert !starts_request("/compact", ui, [])
     assert starts_request("/compact focus", ui, ["text"])
+    assert starts_request("/compact\tfocus", ui, ["text"])
+    assert ends_watch("/model\ttiny") && ends_watch("/resume\tid")
     assert starts_request("hello", ui, [])
     assert !starts_request("/status", ui, [])
     assert !starts_request("/models", ui, [])
