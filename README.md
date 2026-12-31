@@ -91,7 +91,11 @@ potato-code --provider custom --base-url http://127.0.0.1:8000/v1 --model local-
 
 ### Interactive shell
 
-The shell keeps the conversation in your terminal’s scrollback. The welcome panel counts `AGENTS.md` files, saved memory lines and skill descriptions. Below the latest response, the bordered prompt shows the model, branch, context percentage and `/help`. A one-line change looks like this while waiting for approval.
+The shell keeps the conversation in your terminal’s scrollback. The welcome panel shows whether tools are enabled and counts `AGENTS.md` files, saved memory lines and skill descriptions. The prompt shows the model, branch, context percentage and `/help`. Wider terminals also show a context meter. When you grant standing approvals, the status line shows their count. Use `/permissions` to inspect them or `/permissions reset` to revoke them.
+
+After a reply in tool mode, the interactive shell summarizes the tools it actually ran. A **Read-only turn** means the model did not apply a change. Successful EditFile counts cover direct edits only. Check shell and MCP results separately.
+
+A one-line change looks like this while waiting for approval.
 
 ```text
 > Change the default port to 8080.
@@ -278,7 +282,11 @@ The agent stops after 16 tool rounds per prompt, with at most 32 calls per round
 
 ## Build from source
 
-Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), Git, Clang 16+ and a compatible linker. Windows also needs the x64 MSVC libraries and Windows SDK. See the [Windows toolchain guide](https://github.com/anomalyco/blood/blob/v0.0.25/docs/windows-bootstrap.md).
+The checkout contains source and the Windows launcher. [Download a verified release](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.1) or build the executable beside `Potato Code.cmd` before starting it.
+
+The smoke and launcher scripts require **PowerShell 7.2 or later** (`pwsh`). Windows PowerShell 5.1 cannot run them. If Clang is outside the usual install directories, set `$env:BLOOD_CC = 'D:\LLVM\bin\clang.exe'` in PowerShell or `export BLOOD_CC=/path/to/clang` in a Unix shell before running Blood.
+
+Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) or [0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Git, Clang 16+ and a compatible linker. The examples follow the CI compiler (0.0.25). Both compilers use the same locked library revision. Windows also needs the x64 MSVC libraries and Windows SDK. See the [Windows toolchain guide](https://github.com/anomalyco/blood/blob/v0.0.25/docs/windows-bootstrap.md).
 
 ```powershell
 # Windows, from the source directory

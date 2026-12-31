@@ -1,5 +1,39 @@
 namespace potato_code
 
+test "Activity distinguishes text, file edits and other potentially mutating tools" {
+    assert activity_label(Activity {}).contains("No tools called")
+    assert activity_label(Activity { calls: 2, edits: 1 }).contains("EditFile calls: 1")
+    assert !activity_label(Activity { calls: 1, other_actions: true }).contains("Read-only")
+}
+
+test "Prompt keeps standing permissions visible and caps the context meter" {
+    let panel = Panel { model: "local", branch: "main", trusted: 2, percent: 126 }
+    let status = status_display(panel, 92)
+    assert status.contains("Trusted: 2") && status.contains("126% context")
+    assert status.contains("━━━━━━━━━━") && status_display(panel, 20).contains("Trusted: 2")
+    assert !status_display(Panel {}, 92).contains("Trusted:")
+}
+
+test "Short terminals keep the real edit position in view" {
+    let (frame, caret) = input_frame(Panel { model: "local", branch: "main" }, "abcdef", 2, 30, 3)
+    assert caret == 4 && frame.contains("abcdef")
+    let (tail, _) = input_frame(Panel { model: "local", branch: "main" }, "123456789XYZ", 12, 8, 3)
+    assert tail.contains("XYZ")
+}
+
+test "Approval controls fit after a very narrow resize" {
+    let (frame, _) = choice_frame(Panel { approval: "EditFile" }, 9)
+    assert !frame.contains("[a]")
+}
+
+test "Plain tool headers neutralize control characters in tool names" {
+    provide { OfflineTools } {
+        let ui = console()
+        header(ui, "bad\x1b[2J", "safe")?
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("bad<27>[2J")
+    }
+}
+
 test "Welcome and input boxes measure terminal cells and keep controls out of model and Git labels" {
     let ui = console()
     ui.project = Project { root: "/projects/東京/very long worktree name/🥔", git: "## main...origin/main [ahead 1]\n M main.blood" }
@@ -8,7 +42,7 @@ test "Welcome and input boxes measure terminal cells and keep controls out of mo
     let cfg = demo_config(.OpenAI)
     cfg.model = "garden-模型"
     let wide = welcome(ui, cfg, 82, false)
-    for part in ["╭", "╰", "Potato Code v1.0.1", "garden-模型", "openai", "東京", "main",
+    for part in ["╭", "╰", "Potato Code v1.0.2", "garden-模型", "openai", "東京", "main",
         "AGENTS.md 1", "MEMORY.md 4", "Skills 0"] {
         assert wide.contains(part)
     }

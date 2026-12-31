@@ -16,7 +16,6 @@ Thumbs.db
 /dist/SHA256SUMS.txt
 /dist/SHA256SUMS-v*.txt
 *.exe
-!/potato-code.exe
 *.dll
 *.pdb
 *.lib

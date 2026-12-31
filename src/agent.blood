@@ -45,6 +45,12 @@ priv fn respond(mut ui: Console, cfg: Config, mut history: Vec<str>, calls: Vec<
     let results: Vec<str> = []
     for call in calls {
         let result = execute(mut ui, call.name, call.args)
+        ui.activity.calls += 1
+        if call.name == "EditFile" {
+            if !result.failed { ui.activity.edits += 1 }
+        } else if call.name != "ReadFile" && call.name != "Glob" && call.name != "Grep" && call.name != "LoadSkill" {
+            ui.activity.other_actions = true
+        }
         let cap = if ui.stalls >= 2 { cfg.window / 4 } else { cfg.window * 2 }
         let message = tool_message(provider, call.id, result)
         if message.len() > cap {
@@ -71,6 +77,7 @@ priv fn respond(mut ui: Console, cfg: Config, mut history: Vec<str>, calls: Vec<
 priv fn turn(mut ui: Console, mut cfg: Config, mut history: Vec<str>, prompt: str)
     needs { LlmClient, std.sys.Fs, std.sys.Stdio, std.sys.Clock, Shell, McpClient, PanelInput } fails { Problem } {
     if cfg.model.is_empty() { fail Problem { message: MODEL_HINT.clone() } }
+    ui.activity = Activity {}
     history.push(user_message(prompt))
     let rounds: u64 = 0
     while rounds <= MAX_ROUNDS {
@@ -102,6 +109,10 @@ priv fn turn(mut ui: Console, mut cfg: Config, mut history: Vec<str>, prompt: st
         }
         if !reply.text.is_empty() && !reply.text.ends_with("\n") { output("\n")? }
         if reply.stop_reason != "tool_use" {
+            if ui.rich && cfg.tools {
+                let label = fit_label(activity_label(ui.activity), std.u64.saturating_sub(ui.width, 3))
+                output("\n  ${paint(true, MUTED, label)}\n")?
+            }
             history.push(assistant_message(cfg.provider, reply))
             checkpoint(ui.project, mut ui.session, cfg, history)?
             return

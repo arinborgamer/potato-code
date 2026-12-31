@@ -1,7 +1,7 @@
 namespace potato_code
 
 @derive(cli.Command)
-@cli.Command(name: "potato-code", version: "1.0.1", about: "Potato Code — a coding assistant for the current directory.", after_help: "Use /help or /providers at the prompt. EditFile, Bash, SaveMemory and MCP ask for approval.\nKeys: ANTHROPIC_API_KEY, OPENAI_API_KEY, NVIDIA_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY or CUSTOM_API_KEY.\nLocal Ollama requires no key. Custom servers can also use CUSTOM_BASE_URL and CUSTOM_MODEL.")
+@cli.Command(name: "potato-code", version: "1.0.2", about: "Potato Code — a coding assistant for the current directory.", after_help: "Use /help or /providers at the prompt. EditFile, Bash, SaveMemory and MCP ask for approval.\nKeys: ANTHROPIC_API_KEY, OPENAI_API_KEY, NVIDIA_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY or CUSTOM_API_KEY.\nLocal Ollama requires no key. Custom servers can also use CUSTOM_BASE_URL and CUSTOM_MODEL.")
 pub struct Options {
     @cli.Command(help: "anthropic, openai, ollama, nvidia (nim), groq, openrouter or custom", default: "anthropic")
     provider: str
@@ -202,7 +202,7 @@ priv fn next_prompt(mut ui: Console, cfg: Config, history: Vec<str>, tty: bool) 
         ui.refresh_git = false
     }
     let panel = Panel { model: model_label(cfg), branch: git_branch(ui.project.git),
-        percent: estimate(cfg, history) * 100 / cfg.window }
+        trusted: ui.trusted.len(), percent: estimate(cfg, history) * 100 / cfg.window }
     let .Some(line) = PanelInput.read(mut ui, panel)? else { return .None }
     if ui.rich && !line.trim().is_empty() {
         output("${paint(true, ACCENT, ">")} ${visible(line, false)}\n")?
@@ -345,19 +345,29 @@ priv fn dispatch(opts: Options, mut ui: Console, mut cfg: Config, mut history: V
     true
 }
 
-pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, ConsoleHandles, PanelInput.Live,
-        Shell.Live, LlmClient.Live, GitInfo.Live, McpClient.Live, LocalModels.Live } {
-        let args = std.os.args()
-        let opts = cli.parse<Options>(args) catch { usage => return cli.report(move usage) }
-        if (args.is_empty() || (args.len() == 1 && opts.no_color)) && std.sys.Stdio.is_tty(0) && (std.sys.Env.var("ANTHROPIC_API_KEY") ?? "").trim().is_empty() {
-            opts.provider = "ollama"
+priv fn run_client() -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Random, LlmClient, Shell, GitInfo,
+        McpClient, PanelInput, LocalModels, std.sys.Process, std.os.Libc } {
+    let args = std.os.args()
+    let opts = cli.parse<Options>(args) catch { usage => return cli.report(move usage) }
+    if (args.is_empty() || (args.len() == 1 && opts.no_color)) && std.sys.Stdio.is_tty(0) && (std.sys.Env.var("ANTHROPIC_API_KEY") ?? "").trim().is_empty() {
+        opts.provider = "ollama"
+    }
+    repl(opts) catch {
+        Problem { message } => {
+            std.sys.Stdio.eprintln("Potato Code: $message")
+            2
         }
-        repl(opts) catch {
-            Problem { message } => {
-                std.sys.Stdio.eprintln("Potato Code: $message")
-                2
-            }
+    }
+}
+
+// Blood 0.0.26 charges the terminal layer for its native console bindings.
+// Keep this authority at the wiring site. Application code only needs services.
+pub fn main() -> u8 {
+    provide { std.Unsafe } {
+        provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, ConsoleHandles, PanelInput.Live,
+            Shell.Live, LlmClient.Live, GitInfo.Live, McpClient.Live, LocalModels.Live } {
+            run_client()
         }
     }
 }

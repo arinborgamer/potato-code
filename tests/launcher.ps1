@@ -4,7 +4,7 @@
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'Run the launcher check on Windows.' }
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$root = [IO.Directory]::CreateTempSubdirectory('Potato Code launch ').FullName
+$root = Join-Path ([IO.Path]::GetTempPath()) ('Potato Code launch ' + [Guid]::NewGuid().ToString('N'))
 $app = Join-Path $root 'Potato Code'
 $bin = Join-Path $root 'Microsoft\WindowsApps'
 $source = Join-Path $root 'capture.cs'

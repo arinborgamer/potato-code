@@ -83,8 +83,10 @@ priv fn allow(mut ui: Console, label: str) -> bool needs { std.sys.Stdio, PanelI
     let reply = if ui.rich {
         PanelInput.read(mut ui, Panel { approval: label.clone() })?
     } else {
-        output("  Allow $label? [y/n/always] (always = this tool for this session) ")?
-        read_line(mut ui)?
+        output("  Allow ${visible(label, false)}? [y/n/always] (always = this tool for this session) ")?
+        let answer = read_line(mut ui)?
+        if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) { output("\n")? }
+        answer
     }
     let .Some(answer) = reply else { return false }
     let choice = answer.trim().ascii_lower_str()

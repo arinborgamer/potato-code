@@ -22,6 +22,21 @@ priv struct Console {
     recall: Vec<str> = []
     refresh_git: bool = false
     trusted: Vec<str> = []
+    activity: Activity = Activity {}
+}
+
+// Count tool results locally. Model prose is never evidence of a write.
+@derive(Copy)
+priv struct Activity {
+    calls: u64 = 0
+    edits: u64 = 0
+    other_actions: bool = false
+}
+
+priv fn activity_label(a: Activity) -> str {
+    if a.calls == 0 { return "Reply only · No tools called" }
+    if a.edits == 0 && !a.other_actions { return "Read-only turn · No edits applied" }
+    "Tool calls: ${a.calls} · Successful EditFile calls: ${a.edits}"
 }
 
 priv fn output(text: str) needs { std.sys.Stdio } fails { Problem } {
@@ -127,7 +142,7 @@ priv fn header(ui: Console, name: str, detail: str) needs { std.sys.Stdio } fail
         }
         return
     }
-    output(paint(ui.color, "2", "  > $name  $label\n"))?
+    output(paint(ui.color, "2", "  > ${visible(name, false)}  $label\n"))?
 }
 
 priv fn tool_status(ui: Console, failed: bool, summary: str) needs { std.sys.Stdio } fails { Problem } {
@@ -139,7 +154,7 @@ priv fn tool_status(ui: Console, failed: bool, summary: str) needs { std.sys.Std
     let mark = if failed { paint(true, "1;31", "✗") } else { paint(true, "1;32", "✓") }
     let edge = paint(true, EDGE, "    ╰─")
     let info = fit_label(visible(summary, false), std.u64.saturating_sub(ui.width, 11))
-    let style = if failed { "31" } else { "2" }
+    let style = if failed { "31" } else { MUTED }
     output("$edge $mark ${paint(true, style, info)}\n")?
 }
 
@@ -220,13 +235,16 @@ priv fn stream_text(text: str) needs { std.sys.Stdio } fails { Problem } {
 priv fn wait_frame(frame: u64, summary: bool) -> str {
     let glyph = paint(true, ACCENT, tui.kit.spinner_glyph(frame))
     let label = if summary { "Compacting…" } else { "Thinking…" }
-    "\r\x1b[2K  $glyph ${paint(true, "2", label)}"
+    "\r\x1b[2K  $glyph ${paint(true, MUTED, label)}"
 }
 
 // Keep the transcript in terminal scrollback. Only the current prompt uses a
 // reserved region, and only trusted drawing code emits control sequences.
-priv const ACCENT: str = "1;38;5;215"
-priv const EDGE: str = "38;5;245"
+priv const ACCENT: str = "1;38;5;221"
+priv const SPROUT: str = "1;38;5;155"
+priv const MUTED: str = "38;5;250"
+priv const EDGE: str = "38;5;244"
+priv const PANEL_WIDTH: u64 = 100
 
 priv fn git_branch(snapshot: str) -> str {
     if !snapshot.starts_with("## ") { return "no git" }
@@ -249,18 +267,20 @@ priv fn cells(text: str, size: u64) -> str {
 
 priv fn box_line(label: str, text: str, width: u64, color: bool) -> str {
     let edge = paint(color, EDGE, "│")
-    let name = paint(color, "2", cells(label, 8))
+    let name = paint(color, MUTED, cells(label, 8))
     let value = cells(visible(text, false), width - 12)
     "$edge $name$value $edge\n"
 }
 
 priv fn welcome(ui: Console, cfg: Config, cols: u64, color: bool) -> str {
-    let width = std.num.min(88, cols)
-    let title = "Potato Code v1.0.1"
+    let width = std.num.min(PANEL_WIDTH, cols)
+    let title = "Potato Code v1.0.2"
     if width < 24 { return "${cells(title, width)}\n" }
     let brand = paint(color, ACCENT, title)
-    let cap = std.text.repeat("─", width - title.len() - 5)
-    let out = "${paint(color, EDGE, "╭─ ")}$brand${paint(color, EDGE, " $cap╮")}\n"
+    let mode = if !cfg.tools { "chat only" } else { "tools enabled" }
+    let badge = if color && width >= 56 { " $mode " } else { "" }
+    let cap = std.text.repeat("─", width - title.len() - 5 - badge.len())
+    let out = "${paint(color, EDGE, "╭─ ")}$brand${paint(color, EDGE, " $cap")}${paint(color, SPROUT, badge)}${paint(color, EDGE, "╮")}\n"
     let model = visible(model_label(cfg), false)
     let provider = provider_name(cfg.provider)
     // Long provider names can consume the entire value column on a narrow
@@ -299,7 +319,7 @@ priv fn welcome(ui: Console, cfg: Config, cols: u64, color: bool) -> str {
     let edge = paint(true, EDGE, "│")
     for row in out.lines_views() {
         if i > 0 && row.starts_with(edge) {
-            let shade = if i == 1 { "1;32" } else { "1;33" }
+            let shade = if i == 1 { SPROUT } else if i == 4 { "38;5;214" } else { ACCENT }
             let sprite = if i <= pixels.len() { cells(pixels[i - 1], inset - 1) } else { cells("", inset - 1) }
             result.push("$edge ${paint(true, shade, sprite)}${row[edge.len()..]}\n")
         } else { result.push("$row\n") }
@@ -314,6 +334,7 @@ priv struct Panel {
     model: str = ""
     branch: str = ""
     percent: u64 = 0
+    trusted: u64 = 0
     approval: str = ""
 }
 
@@ -329,10 +350,30 @@ priv fn status_line(panel: Panel, cols: u64) -> str {
     "$model | $git | $suffix"
 }
 
+priv fn status_display(panel: Panel, cols: u64) -> str {
+    let access = if panel.trusted > 0 { "Trusted: ${panel.trusted}  " } else { "" }
+    if cols < access.len() + 20 && !access.is_empty() {
+        return paint(true, ACCENT, fit_label(access, cols))
+    }
+    let out = paint(true, ACCENT, access)
+    let room = cols - access.len()
+    if room >= 60 {
+        let used = std.num.min(panel.percent, 100) / 10
+        let shade = if panel.percent >= 95 { "1;31" } else if panel.percent >= 80 { ACCENT } else { SPROUT }
+        out.push(paint(true, shade, std.text.repeat("━", used)))
+        out.push(paint(true, EDGE, std.text.repeat("─", 10 - used)))
+        out.push("  ")
+        room -= 12
+    }
+    out.push(paint(true, MUTED, status_line(panel, room)))
+    out
+}
+
 priv fn approval_bar(cols: u64) -> str {
-    let lead = paint(true, ACCENT, "[y]")
+    if cols < 13 { return fit_label("y/n/a", cols) }
+    let lead = paint(true, SPROUT, "[y]")
     let deny = paint(true, "1;31", "[n]")
-    let trust = paint(true, "1;36", "[a]")
+    let trust = paint(true, ACCENT, "[a]")
     if cols < 27 { return "$lead  $deny  $trust" }
     if cols < 40 { return "$lead yes  $deny no  $trust always" }
     "$lead Allow  $deny Deny  $trust Always allow"
@@ -341,10 +382,14 @@ priv fn approval_bar(cols: u64) -> str {
 // The host saves the top left of its inline region with DECSC. Repaint only
 // these rows, return to the logical caret, and let Host restore console modes.
 priv fn input_frame(panel: Panel, text: str, caret: u64, cols: u64, rows: u64) -> (str, u64) {
-    let width = std.num.min(cols, 116)
+    let width = std.num.min(cols, PANEL_WIDTH)
     if width < 10 || rows < 4 {
-        let hint = fit_label(visible(text, false), std.u64.saturating_sub(width, 3))
-        return ("\x1b8\r\x1b[2K> $hint\x1b[?25h", 2 + hint.str_width())
+        let prefix = if width >= 3 { "> " } else { "" }
+        let room = std.u64.saturating_sub(width, prefix.len() + 1)
+        let left = ui.tokens.fit(visible(text[..caret], false), room, .Left)
+        let right = ui.tokens.fit(visible(text[caret..], false), room - left.str_width(), .Right)
+        let col = prefix.len() + left.str_width()
+        return ("\x1b8\r\x1b[2K$prefix$left$right\x1b[${col + 1}G\x1b[?25h", col)
     }
     let space = width - 6
     let before = visible(text[..caret], false)
@@ -355,12 +400,12 @@ priv fn input_frame(panel: Panel, text: str, caret: u64, cols: u64, rows: u64) -
     let left = ui.tokens.fit(before, keep, .Left)
     let gap = space - left.str_width()
     let right = if text.is_empty() {
-        paint(true, "2", cells("Ask for a change or type /help", gap))
+        paint(true, EDGE, cells("Ask for a change or type /help", gap))
     } else { cells(after, gap) }
     let rule = std.text.repeat("─", width - 2)
     let edge = paint(true, EDGE, "│")
     let prompt = paint(true, ACCENT, ">")
-    let status = paint(true, "2", status_line(panel, width - 2))
+    let status = status_display(panel, width - 2)
     let top = paint(true, EDGE, "╭$rule╮")
     let bottom = paint(true, EDGE, "╰$rule╯")
     let col = 5 + left.str_width()
@@ -495,7 +540,7 @@ priv fn panel_loop(mut host: terminal.Host, mut ui: Console, panel: Panel) -> Op
         }
         last_cols = ui.width
         last_rows = rows
-        rule = if boxed { std.num.min(width, 116) } else { 0 }
+        rule = if boxed { std.num.min(width, PANEL_WIDTH) } else { 0 }
         cursor = col
         if !host.write(frame) { fail Problem { message: "Cannot render terminal input." } }
         if handle != 0 {

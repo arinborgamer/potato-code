@@ -1,5 +1,30 @@
 namespace potato_code
 
+priv layer LlmClient.ClaimsEdit: LlmClient {
+    fn complete(_cfg: Config, history: Vec<str>) -> Reply {
+        if history.len() == 1 {
+            return Reply { stop_reason: "tool_use", calls: [
+                Invocation { index: 0, name: "ReadFile", id: "r", args: r#"{"path":"note"}"# }
+            ] }
+        }
+        Reply { text: "I fixed the file.", stop_reason: "stop" }
+    }
+}
+
+test "The terminal reports actual tool activity even when the model claims a nonexistent edit" {
+    provide { OfflineTools, LlmClient.ClaimsEdit } {
+        let ui = console()
+        ui.rich = true
+        let cfg = demo_config(.OpenAI)
+        let history: Vec<str> = []
+        std.sys.write_text("note", "original")?
+        turn(mut ui, mut cfg, mut history, "fix this")?
+        assert std.sys.Fs.read_text("note")? == "original"
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("Read-only turn")
+        assert !history[3].contains("Read-only turn")
+    }
+}
+
 // Drive the real loop by inspecting the provider-visible conversation. This
 // layer has no process, network or filesystem capability.
 priv layer LlmClient.Script: LlmClient {
@@ -53,6 +78,7 @@ test "Anthropic groups result blocks in order and preserves history across turns
         let history: Vec<str> = []
         turn(mut ui, mut cfg, mut history, "fix it")?
         assert std.sys.Fs.read_text("note")? == "revised\n"
+        assert ui.activity.edits == 1 && ui.activity.calls == 3
         assert history.len() == 6
         let body = request_body(cfg, history)
         let doc = one_object(body)?
@@ -69,6 +95,7 @@ test "Anthropic groups result blocks in order and preserves history across turns
         assert messages.index(4)?.field("content")?.index(0)?.field("tool_use_id")?.as_str()? == "id3"
         turn(mut ui, mut cfg, mut history, "what did you change?")?
         assert history.len() == 8 && history[7].contains("remembered")
+        assert ui.activity.edits == 0 && ui.activity.calls == 0
     }
 }
 

@@ -267,6 +267,7 @@ function Test-Conversation([string]$Provider, [bool]$Allow) {
         Confirm-Result ($r.Code -eq 0 -and $r.Text.Contains('fixture done')) "completion: $($r.ErrorText)"
         Confirm-Result ($r.Text.Contains("`e[2m") -and $r.Text.Contains("`e[31m") -and $r.Text.Contains("`e[32m")) 'ANSI styles'
         Confirm-Result (([regex]::Matches($r.Text,'\[y/n/always\]')).Count -eq 2) 'expected exactly two approvals'
+        Confirm-Result (([regex]::Matches($r.Text,'\[y/n/always\] \(always = this tool for this session\) *\r?\n')).Count -eq 2) 'piped approval ran into the result'
         Confirm-Result (($r.Text + $r.ErrorText) -notmatch 'fixture-(claude|openai|custom|nvidia|nim|groq|openrouter)') 'key in output'
         Write-Host "PASS  $Provider  live streaming, JSON, four tools, approvals=$answer, final response"
     } finally {
@@ -722,7 +723,7 @@ function Test-Subdirectory {
 
 [void][IO.Directory]::CreateDirectory($dir)
 try {
-    Test-Invocation @('--version') 0 '1.0.1'
+    Test-Invocation @('--version') 0 '1.0.2'
     Test-Invocation @('--provider','ollama','--base-url','http://127.0.0.1:1') 0 'Hi! What would you like' @('hi','/exit')
     Test-Invocation @('--provider','ollama') 1 'Use /sessions with no arguments' @('/sessions bad')
     Test-Invocation @('--help') 0 '--base-url'

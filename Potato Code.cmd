@@ -1,7 +1,9 @@
 @echo off
 setlocal DisableDelayedExpansion
 if not exist "%~dp0potato-code.exe" (
-    echo Keep Potato Code.cmd and potato-code.exe in the same folder.
+    echo Missing potato-code.exe. Extract both launcher and executable from the release ZIP.
+    echo https://github.com/arinborgamer/potato-code/releases/latest
+    echo Building from source? See Build from source in README.md.
     pause
     exit /b 1
 )

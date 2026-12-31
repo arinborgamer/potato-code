@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.2 (unreleased)
+
+- Show actual tool activity after a reply so a suggested patch is easier to distinguish from an applied edit.
+
+- Declare terminal and UI token dependencies directly. Pin the libraries to one revision and frame streamed data locally so Blood 0.0.25 and 0.0.26 can share the lockfile.
+- Separate piped approvals from their results and escape control characters in plain tool names.
+- Show tool mode, standing approvals and a context meter. Keep the caret visible in short terminals and compact the approval choices on narrow screens.
+- Distribute Windows executables through release archives. Document PowerShell 7.2 and custom Clang paths.
+
 ## 1.0.1
 
 [Watch the live Windows Terminal demo](https://github.com/arinborgamer/potato-code/releases/download/v1.0.1/potato-code-demo.mp4) with Granite running locally in Ollama.

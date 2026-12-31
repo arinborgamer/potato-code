@@ -1,5 +1,34 @@
 namespace potato_code
 
+test "SSE ignores metadata and keeps CRLF boundaries intact across pipe reads" {
+    provide { std.sys.Stdio.Capture } {
+        let wire = "id: 17\r\n: heartbeat\r\nretry: 500\r\ndata:{\"choices\":[\r\ndata: {\"delta\":{\"content\":\"雪\"},\"finish_reason\":\"stop\"}]}\r\n\r\ndata: [DONE]\r\n\r\n"
+        for stride in 1..14 {
+            let reply = replay(.OpenAI, wire, stride)?
+            assert reply.text == "雪"
+        }
+    }
+}
+
+test "Invalid UTF-8 and oversized multiline SSE payloads fail before dispatch" {
+    provide { std.sys.Stdio.Null } {
+        let state = StreamState {}
+        let invalid = try { ingest(mut state, .OpenAI, b"data: \xff\n\n")?; false } catch {
+            Problem { message } => message.contains("UTF-8")
+            std.json.Bad { .. } => false
+        }
+        assert invalid
+        let multi = StreamState {}
+        let row = "data: ${std.text.repeat("a", 900_000)}\n"
+        for _ in 0..4 { ingest(mut multi, .OpenAI, row)? }
+        let oversized = try { ingest(mut multi, .OpenAI, row)?; false } catch {
+            Problem { message } => message.contains("oversized")
+            std.json.Bad { .. } => false
+        }
+        assert oversized
+    }
+}
+
 priv fn demo_config(provider: Provider) -> Config {
     Config { provider, model: "test-model", endpoint: "http://127.0.0.1:11434/v1/chat/completions" }
 }

@@ -10,7 +10,7 @@ blood --frozen test --dev
 blood --frozen test --release
 ```
 
-Build the executable and run [the CLI smoke tests](README.md#build-from-source) with PowerShell 7. On Windows also run `pwsh -File tests/launcher.ps1`. Tests should work offline after package fetch. Use a disposable directory, fake credentials and a loopback server for new provider tests.
+Build the executable and run [the CLI smoke tests](README.md#build-from-source) with PowerShell 7.2 or newer. On Windows also run `pwsh -File tests/launcher.ps1`. Tests should work offline after package fetch. Use a disposable directory, fake credentials and a loopback server for new provider tests.
 
 Include a regression test for fixes. Explain what changed, what you tested and which platforms you used. Keep personal instructions, session files, credentials and machine-specific MCP configuration out of commits. Do not include executable updates in ordinary pull requests.
 
