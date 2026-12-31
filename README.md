@@ -1,6 +1,6 @@
 https://github.com/user-attachments/assets/bbf8cc68-9c1d-461b-9959-c5de160550b8
 
-**Potato Code trailer** · 7 seconds · 1080p · sound on · [Watch the 39-second live demo](#live-demo)
+**Potato Code trailer** · 7 seconds · 1080p · sound on · [Watch the terminal demos](#live-demo)
 
 # Potato Code
 
@@ -10,9 +10,11 @@ Choose **Ollama, Anthropic, OpenAI, NVIDIA NIM, Groq, OpenRouter or a custom API
 
 The Windows x64 client is **1.90 MiB**, excluding model weights and external tools. The [application source](src) is entirely Blood. GitHub’s language chart currently omits `.blood` files. PowerShell runs benchmarks and integration tests, Python handles an optional legacy session import, and the batch file launches the Windows client.
 
-[Download v1.0.1](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.1) · [Quickstart](#quickstart) · [Benchmarks](#windows-cli-benchmarks) · [Commands](#commands) · [Providers](#providers) · [Build from source](#build-from-source) · [MIT license](LICENSE)
+[Download v1.0.2](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.2) · [Quickstart](#quickstart) · [Benchmarks](#windows-cli-benchmarks) · [Commands](#commands) · [Providers](#providers) · [Build from source](#build-from-source) · [MIT license](LICENSE)
 
 ## Live demo
+
+[Watch the 32-second v1.0.2 terminal replay](https://github.com/arinborgamer/potato-code/releases/download/v1.0.2/potato-code-demo.mp4) · See the diff, approval, confirmed edit count and `/stop`. This silent replay preserves the timing of a real Ollama session with `granite4:3b`. A script requested a specific replacement and approved the matching edit. Node.js checked the result afterward.
 
 ![Granite proposes changing subtraction to addition in math.js. Potato Code waits for approval.](docs/approval.png)
 
@@ -39,10 +41,10 @@ The Windows x64 client is **1.90 MiB**, excluding model weights and external too
 
 For a local chat, install [Ollama](https://ollama.com/download), start it and run `ollama list`. If you have no local models, `ollama pull granite4:3b` downloads one example. Check available RAM before downloading large models.
 
-Download the [Windows x64 ZIP](https://github.com/arinborgamer/potato-code/releases/download/v1.0.1/potato-code-v1.0.1-windows-x86_64-licensed.zip). Check its SHA-256 against the [archive checksums](https://github.com/arinborgamer/potato-code/releases/download/v1.0.1/SHA256SUMS-licensed.txt) before extracting.
+Download the [Windows x64 ZIP](https://github.com/arinborgamer/potato-code/releases/download/v1.0.2/potato-code-v1.0.2-windows-x86_64.zip). Check its SHA-256 against the [archive checksums](https://github.com/arinborgamer/potato-code/releases/download/v1.0.2/SHA256SUMS.txt) before extracting.
 
 ```powershell
-Get-FileHash .\potato-code-v1.0.1-windows-x86_64-licensed.zip -Algorithm SHA256
+Get-FileHash .\potato-code-v1.0.2-windows-x86_64.zip -Algorithm SHA256
 ```
 
 Use a trusted working directory. Install `curl` for model requests, Git for branch and status information, and Bash for the shell tool. On Windows, [Git for Windows](https://gitforwindows.org/) supplies `git.exe` and `bash.exe`. Put the preferred Bash on `PATH`. If Windows reports a missing `VCRUNTIME140.dll`, install the [Microsoft x64 C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
@@ -56,7 +58,7 @@ To work in a different project, put the executable on `PATH` or run it by path f
 .\potato-code.exe --provider ollama --model granite4:3b
 ```
 
-With no arguments at a terminal, Potato Code defaults to Ollama if `ANTHROPIC_API_KEY` is empty and Anthropic otherwise. Specify `--provider ollama` to keep inference local regardless of your environment.
+At a terminal, Potato Code defaults to local Ollama when `ANTHROPIC_API_KEY` is empty and you supply no provider or URL. This also applies to `--resume` and `--session`. Otherwise the default is Anthropic. Specify `--provider ollama` to keep inference local regardless of your environment.
 
 Try these commands at the Potato Code prompt.
 
@@ -73,7 +75,7 @@ On a fresh interactive Ollama launch the client checks the local [model list](ht
 
 Use `--model auto` with the built-in Ollama server to request discovery explicitly, including in scripts. Otherwise piped input, an explicit URL or model, and resumed sessions skip startup discovery. Include `--model` in scripts and when using a proxy. Otherwise a new session that skips discovery uses the `llama3.2` default.
 
-On Linux x86-64, extract the [Linux archive](https://github.com/arinborgamer/potato-code/releases/download/v1.0.1/potato-code-v1.0.1-linux-x86_64-licensed.tar.gz). For experimental macOS ARM64 support, [build from source](#build-from-source). Run `./potato-code --help` to check the installation. Once `potato-code` is on your path, replace each placeholder with a model ID from your provider and run from your project.
+On Linux x86-64, extract the [Linux archive](https://github.com/arinborgamer/potato-code/releases/download/v1.0.2/potato-code-v1.0.2-linux-x86_64.tar.gz). For experimental macOS ARM64 support, [build from source](#build-from-source). Run `./potato-code --help` to check the installation. Once `potato-code` is on your path, replace each placeholder with a model ID from your provider and run from your project.
 
 ```sh
 # With ANTHROPIC_API_KEY already set
@@ -282,7 +284,7 @@ The agent stops after 16 tool rounds per prompt, with at most 32 calls per round
 
 ## Build from source
 
-The checkout contains source and the Windows launcher. [Download a verified release](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.1) or build the executable beside `Potato Code.cmd` before starting it.
+The checkout contains source and the Windows launcher. [Download a verified release](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.2) or build the executable beside `Potato Code.cmd` before starting it.
 
 The smoke and launcher scripts require **PowerShell 7.2 or later** (`pwsh`). Windows PowerShell 5.1 cannot run them. If Clang is outside the usual install directories, set `$env:BLOOD_CC = 'D:\LLVM\bin\clang.exe'` in PowerShell or `export BLOOD_CC=/path/to/clang` in a Unix shell before running Blood.
 
@@ -326,7 +328,7 @@ blood --frozen build --release --opt z --lto full -o potato-code
 
 Run `pwsh -NoProfile -File ./tests/smoke.ps1 -Binary ./potato-code.exe` on Windows or substitute `./potato-code` on Unix. The [test suite](tests) uses `std.sys.MemFs`, captured I/O and injected layers. CLI checks use loopback SSE and JSON fixtures, a disposable Git worktree and a local MCP subprocess. They need no provider account. Run `pwsh -NoProfile -File ./tests/launcher.ps1` on Windows to check argument boundaries in a directory with spaces.
 
-Potato Code 1.0.1 passed **99/99 tests** in both development and release modes on Windows. The extracted Windows build passed **49/49 CLI checks** and a separate launcher check. A Windows terminal check verified that typing `hi` in a project with `AGENTS.md` returns a greeting without calling ReadFile or loading an Ollama model. Hosted provider checks use local fixtures.
+Potato Code 1.0.2 passed **109/109 tests** in both development and release modes on Windows with Blood 0.0.25 and 0.0.26. Both builds passed **52/52 CLI checks**. We also tested the Windows launcher and verified that `--resume` and `--session` restore a saved Ollama model in a terminal without an Anthropic key. Hosted provider checks use local fixtures.
 
 The [workflow](.github/workflows/release.yml) checks Windows x64 and Linux x64 on pushes and pull requests. Tags publish those two platforms after checks pass. Manual runs also test experimental macOS ARM64 builds. See [Contributing](CONTRIBUTING.md).
 
@@ -344,7 +346,7 @@ A green check on **EditFile** confirms the write. Review the diff and run the pr
 
 ## Windows CLI benchmarks
 
-Each client ran `--version` 51 times on the same laptop. These measurements cover process startup and exit. They exclude interactive sessions, model memory, inference speed and coding quality.
+This comparison uses the **v1.0.1** release download. Each client ran `--version` 51 times on the same laptop. These measurements cover process startup and exit. They exclude interactive sessions, model memory, inference speed and coding quality.
 
 | Windows x64 | Potato Code 1.0.1 | Qwen Code 0.24.4 | Claude Code 2.1.358 |
 | --- | ---: | ---: | ---: |

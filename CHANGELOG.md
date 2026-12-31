@@ -1,9 +1,13 @@
 # Changelog
 
-## 1.0.2 (unreleased)
+## 1.0.2
+
+[Watch the 32-second terminal replay](https://github.com/arinborgamer/potato-code/releases/download/v1.0.2/potato-code-demo.mp4) of an approved edit with Granite running locally.
 
 - Show actual tool activity after a reply so a suggested patch is easier to distinguish from an applied edit.
-
+- Keep the same interactive provider default with `--resume`, `--session` and display flags. Explicit provider and URL settings still take precedence.
+- Accept tabs and extra spaces between slash commands and their arguments, including when switching the model tracked for cleanup.
+- Accept a 256 KiB input line with either Windows or Unix line endings, including when a read splits the Windows newline.
 - Declare terminal and UI token dependencies directly. Pin the libraries to one revision and frame streamed data locally so Blood 0.0.25 and 0.0.26 can share the lockfile.
 - Separate piped approvals from their results and escape control characters in plain tool names.
 - Show tool mode, standing approvals and a context meter. Keep the caret visible in short terminals and compact the approval choices on narrow screens.
