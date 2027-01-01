@@ -1,6 +1,6 @@
 Package {
     name: "potato_code"
-    version: "1.0.3"
+    version: "1.0.4"
     entry: "potato_code.main"
     ffi: Ffi { symbols: ["GetStdHandle", "SetCurrentDirectoryW", "chdir"] }
     deps: [

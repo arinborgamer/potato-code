@@ -1,7 +1,7 @@
 namespace potato_code
 
 @derive(cli.Command)
-@cli.Command(name: "potato-code", version: "1.0.3", about: "Potato Code — a coding assistant for the current directory.", after_help: "Use /help or /providers at the prompt. EditFile, Bash, SaveMemory and MCP ask for approval.\nKeys: ANTHROPIC_API_KEY, OPENAI_API_KEY, NVIDIA_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY or CUSTOM_API_KEY.\nLocal Ollama requires no key. Custom servers can also use CUSTOM_BASE_URL and CUSTOM_MODEL.")
+@cli.Command(name: "potato-code", version: "1.0.4", about: "Potato Code — a coding assistant for the current directory.", after_help: "Use /help or /providers at the prompt. EditFile, Bash, SaveMemory and MCP ask for approval.\nKeys: ANTHROPIC_API_KEY, OPENAI_API_KEY, NVIDIA_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY or CUSTOM_API_KEY.\nLocal Ollama requires no key. Custom servers can also use CUSTOM_BASE_URL and CUSTOM_MODEL.")
 pub struct Options {
     @cli.Command(help: "anthropic, openai, ollama, nvidia (nim), groq, openrouter or custom. Default: Anthropic, or Ollama in a terminal without an Anthropic key or URL override")
     provider: Option<str>
@@ -175,8 +175,8 @@ priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Ve
         if saved.is_empty() { output("No saved preferences for this repository.\n")? }
         else { output(visible(saved, true))? }
     } else if prompt == "/clear" || prompt == "/new" {
-        history.clear()
         ui.session = new_session()?
+        history.clear()
         ui.trusted.clear()
         ui.recall.clear()
         ui.stalls = 0
@@ -186,7 +186,9 @@ priv fn command(opts: Options, mut ui: Console, mut cfg: Config, mut history: Ve
         let task = skill_prompt(ui.skills, name[1..], arg)?
         turn(mut ui, mut cfg, mut history, task)?
     } else {
-        fail Problem { message: "Unknown command. Use /help." }
+        let matches = suggestions(name, Panel { models: builtin_ollama(cfg), stop: !unload_url(cfg).is_empty() }, ui.skills)
+        if matches.len() == 1 { fail Problem { message: "Unknown command. Did you mean ${matches[0].name}?" } }
+        fail Problem { message: "Unknown command. Type / to browse or /help to list commands." }
     }
 }
 
@@ -205,7 +207,8 @@ priv fn next_prompt(mut ui: Console, cfg: Config, history: Vec<str>, tty: bool) 
         trusted: ui.trusted.len(), percent: estimate(cfg, history) * 100 / cfg.window }
     let .Some(line) = PanelInput.read(mut ui, panel)? else { return .None }
     if ui.rich && !line.trim().is_empty() {
-        output("${paint(true, ACCENT, ">")} ${visible(line, false)}\n")?
+        let mark = paint(true, ACCENT, "›")
+        output("\n  $mark ${visible(line, false)}\n")?
         if ui.recall.len() == 64 { ui.recall = ui.recall.slice(1, 64) }
         if ui.recall.is_empty() || ui.recall[ui.recall.len() - 1] != line { ui.recall.push(line.clone()) }
     }
@@ -285,7 +288,11 @@ priv fn repl(opts: Options) -> u8
                     reload_context(mut ui, mut cfg)?
                     output("Working in ${visible(path, false)}\nNew session. Standing approvals reset.\n")?
                     if ui.rich { output(welcome(ui, cfg, std.u64.saturating_sub(ui.width, 1), true))? }
-                    if cfg.tools { setup_mcp(mut ui, mut cfg)? }
+                    if cfg.tools {
+                        setup_mcp(mut ui, mut cfg) catch {
+                            Problem { message } => std.sys.Stdio.eprintln("MCP: ${visible(message, false)}")
+                        }
+                    }
                 } else {
                     std.sys.Stdio.eprintln("Cannot enter folder. Check access and path length.")
                     if !tty { return 1 }
@@ -379,7 +386,7 @@ priv fn dispatch(opts: Options, mut ui: Console, mut cfg: Config, mut history: V
         }
     } catch {
         Problem { message } => {
-            std.sys.Stdio.eprintln("\nPotato Code: $message")
+            std.sys.Stdio.eprintln("\nPotato Code: ${visible(message, false)}")
             return tty
         }
     }
@@ -394,7 +401,7 @@ priv fn run_client() -> u8
     select_default_provider(mut opts, std.sys.Stdio.is_tty(0))
     repl(opts) catch {
         Problem { message } => {
-            std.sys.Stdio.eprintln("Potato Code: $message")
+            std.sys.Stdio.eprintln("Potato Code: ${visible(message, false)}")
             2
         }
     }

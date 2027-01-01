@@ -1,5 +1,22 @@
 namespace potato_code
 
+test "Session shortcuts require six characters and exactly one match in this scope" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let project = Project { home: "/u", id: "garden" }
+        let cfg = demo_config(.OpenAI)
+        let first = Session { id: "abcdef000000000000000001" }
+        let second = Session { id: "abcdef100000000000000002" }
+        checkpoint(project, mut first, cfg, [user_message("one")])?
+        assert list_sessions(project, cfg, first.id)?.contains("1 message\n")
+        assert resume_session(project, cfg, "abcdef")?.session.id == first.id
+        assert (try resume_session(project, cfg, "abcde")).is_err()
+        assert (try resume_session(project, demo_config(.Anthropic), "abcdef")).is_err()
+        checkpoint(project, mut second, cfg, [user_message("two")])?
+        assert (try resume_session(project, cfg, "abcdef")).is_err()
+        assert resume_session(project, cfg, "abcdef1")?.session.id == second.id
+    }
+}
+
 test "JSONL sessions reopen on MemFs with Unicode history, model, scope and recent edits" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
         let project = Project { home: "/u/.potato-code", id: "garden" }

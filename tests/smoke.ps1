@@ -763,7 +763,7 @@ function Test-Subdirectory {
 
 [void][IO.Directory]::CreateDirectory($dir)
 try {
-    Test-Invocation @('--version') 0 '1.0.3'
+    Test-Invocation @('--version') 0 '1.0.4'
     Test-Invocation @('--provider','ollama','--base-url','http://127.0.0.1:1') 0 'Hi! What would you like' @('hi','/exit')
     Test-Invocation @('--provider','ollama') 1 'Use /sessions with no arguments' @('/sessions bad')
     Test-Invocation @('--help') 0 '--base-url'
@@ -804,6 +804,13 @@ try {
     Test-Invocation @('--provider','ollama') 0 $dir @("/cd $created",'/cd -','/pwd','/quit')
     Test-Invocation @('--provider','ollama') 1 'Use /mkdir' @('/mkdir')
     Test-Invocation @('--provider','ollama') 0 'Use /repo' @('how do i change the path?','/quit')
+    Test-Invocation @('--provider','ollama') 1 'Did you mean /status?' @('/stat')
+    $bad = [IO.Directory]::CreateDirectory((Join-Path $sandbox 'bad config')).FullName
+    [IO.File]::WriteAllText((Join-Path $bad 'potato.mcp.json'), '{broken')
+    Test-Invocation @('--provider','ollama') 0 'Malformed potato.mcp.json' @("/cd $bad",'/pwd','/quit')
+    if ($IsWindows) {
+        Test-Invocation @('--provider','ollama') 1 'cannot end' @('/cd " ."')
+    }
     Test-FolderSwitch
     Test-Conversation anthropic $true
     Test-Conversation openai $true

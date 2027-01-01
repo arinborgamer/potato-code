@@ -8,7 +8,7 @@ https://github.com/user-attachments/assets/bbf8cc68-9c1d-461b-9959-c5de160550b8
 
 Choose **Ollama, Anthropic, OpenAI, NVIDIA NIM, Groq, OpenRouter or a custom API**. Review proposed edits, approve commands and resume your conversation later.
 
-The Windows x64 client is **1.94 MiB**, excluding model weights and external tools. The [application source](src) is entirely Blood. GitHub’s language chart currently omits `.blood` files. PowerShell runs benchmarks and integration tests, Python handles an optional legacy session import, and the batch file launches the Windows client.
+The published v1.0.3 Windows x64 client is **1.94 MiB**, excluding model weights and external tools. The [application source](src) is entirely Blood. GitHub’s language chart currently omits `.blood` files. PowerShell runs benchmarks and integration tests and installs the optional terminal profile. Python handles an optional legacy session import. The batch file launches the Windows client.
 
 [Download v1.0.3](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.3) · [Quickstart](#quickstart) · [Benchmarks](#windows-cli-benchmarks) · [Commands](#commands) · [Providers](#providers) · [Build from source](#build-from-source) · [MIT license](LICENSE)
 
@@ -94,6 +94,8 @@ potato-code --provider custom --base-url http://127.0.0.1:8000/v1 --model local-
 
 ### Interactive shell
 
+The upcoming 1.0.4 build adds a split welcome panel, a highlighted command menu and two-column help on wide terminals. Narrow windows switch to a compact layout. Use `--no-color` for plain text.
+
 The shell keeps the conversation in your terminal’s scrollback. The welcome panel shows whether tools are enabled and counts `AGENTS.md` files, saved memory lines and skill descriptions. The prompt shows the model, branch, context percentage and `/help`. Wider terminals also show a context meter. When you grant standing approvals, the status line shows their count. Use `/permissions` to inspect them or `/permissions reset` to revoke them.
 
 After a reply in tool mode, the interactive shell summarizes the tools it actually ran. A **Read-only turn** means the model did not apply a change. Successful EditFile counts cover direct edits only. Check shell and MCP results separately.
@@ -165,7 +167,19 @@ For hosted APIs, set the key in the process environment before starting Potato C
 
 ## Commands
 
-Type `/` to browse commands in the interactive UI. Keep typing to filter, press ↑ or ↓ to highlight a command, Tab to complete it, or Enter to run your selection. Esc clears the input. Scroll back using your terminal’s normal mouse wheel.
+Type `/` to browse commands. Keep typing to filter, press ↑ or ↓ to highlight a command, Tab to complete it, or Enter to run your selection. In 1.0.4, pressing Enter on a partial name like `/sta` completes it to `/status` first. Press Enter again to run it. Esc clears the input. Scroll back using your terminal’s normal mouse wheel.
+
+### Optional glass appearance on Windows
+
+With the 1.0.4 Windows build, keep `glass.ps1` beside `potato-code.exe` in a permanent folder. From that folder, run the following in PowerShell.
+
+```powershell
+powershell -NoProfile -File .\glass.ps1
+```
+
+Open **Potato Glass** from the Windows Terminal profile menu. Restart Terminal if the profile hasn't appeared. It opens Potato Code with Ollama in the installation folder. Use `/repo` to choose a project. The script adds its own [profile fragment](https://learn.microsoft.com/en-us/windows/terminal/json-fragment-extensions) and leaves your default profile alone.
+
+The profile uses [Windows Terminal acrylic](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/profile-appearance#opacity) at 84% opacity. Transparency depends on Windows settings and your terminal. Run the same command with `-Opacity 95` for a more opaque background, or `-Remove` to uninstall the profile. If you move the executable, rerun the script from its new folder.
 
 ### Work in another folder
 
@@ -196,7 +210,7 @@ Enter one prompt or command per line. In agent mode, short greetings such as `hi
 | `/status` | Inspect project, branch, provider, model, session ID, approvals and context use. |
 | `/permissions` · `/permissions reset` | Inspect or revoke standing tool approvals without clearing the chat. |
 | `/reload` | Refresh instructions, Git status, skills and memory from disk without summarizing. |
-| `/resume` · `/resume <id>` | Restore the latest matching chat or a specific one, including its model. Reset approvals and prompt recall. |
+| `/resume` · `/resume <id>` | Restore a matching chat and its model. Reset approvals and prompt recall. In 1.0.4, you can also use the first six or more characters of a unique ID from `/sessions`. |
 | `/providers` | Show the provider names, credential variables and custom API options. |
 | `/memory` · `/memory clear` | View or erase saved repository preferences. |
 | `/context` | Show estimated tokens and percentage of the configured window. |
@@ -352,7 +366,7 @@ blood --frozen build --release --opt z --lto full -o potato-code
 
 Run `pwsh -NoProfile -File ./tests/smoke.ps1 -Binary ./potato-code.exe` on Windows or substitute `./potato-code` on Unix. The [test suite](tests) uses `std.sys.MemFs`, captured I/O and injected layers. CLI checks use loopback SSE and JSON fixtures, a disposable Git worktree and a local MCP subprocess. They need no provider account. Run `pwsh -NoProfile -File ./tests/launcher.ps1` on Windows to check argument boundaries in a directory with spaces.
 
-Potato Code 1.0.3 passed **113/113 tests** in development and release modes on Windows, plus **63/63 CLI checks** and the Windows launcher check. A Windows terminal test exercised path entry, folder creation, cancellation, duplicate names and returning to the previous folder. Hosted provider checks use local fixtures.
+The 1.0.4 Windows candidate passed **116/116 tests** in development and release modes, **66/66 CLI checks**, and separate checks for the Windows launcher and optional terminal profile. Run `pwsh -NoProfile -File ./tests/glass.ps1` to test profile installation, updates and removal in a temporary folder. Hosted provider checks use local fixtures.
 
 The [workflow](.github/workflows/release.yml) checks Windows x64 and Linux x64 on pushes and pull requests. Tags publish those two platforms after checks pass. Manual runs also test experimental macOS ARM64 builds. See [Contributing](CONTRIBUTING.md).
 

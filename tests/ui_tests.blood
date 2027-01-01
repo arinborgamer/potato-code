@@ -1,5 +1,28 @@
 namespace potato_code
 
+test "Partial slash commands complete before execution and narrow menus keep labels" {
+    let ed = new_editor([])
+    ed.field.set_text("/sta")
+    let enter = tui.KeyEvent { code: terminal.KEY_ENTER }
+    let items = suggestions("/sta", Panel {}, [])
+    assert menu_key(mut ed, enter, items, false) is .Some(.Wait)
+    assert ed.field.text() == "/status"
+    assert menu_key(mut ed, enter, items, false) is .None
+    let folders = suggestions("", Panel { folders: [".", "..", "/mkdir", "Garden 🥔"] }, [])
+    let frame = menu_frame(folders, 0, 24, 4)
+    assert frame.contains("Work here") && frame.contains("Parent folder") && frame.contains("New folder")
+    assert frame.contains("Garden 🥔") && !frame.contains("…")
+    assert !menu_frame(suggestions("/", Panel {}, []), 0, 24, 6).contains("…")
+}
+
+test "Short help keeps whole words inside the terminal margin" {
+    for width in 24..48 {
+        let info = help_lines("Show model or switch to <name>", width, "    ")
+        assert info.contains("switch") && info.contains("<name>")
+        for line in info.lines_views() { assert line.str_width() < width }
+    }
+}
+
 test "Slash menu filters, wraps, completes and leaves command arguments alone" {
     let ed = new_editor([])
     let panel = Panel { models: true, stop: true }
@@ -100,12 +123,13 @@ test "Welcome and input boxes measure terminal cells and keep controls out of mo
     let cfg = demo_config(.OpenAI)
     cfg.model = "garden-模型"
     let wide = welcome(ui, cfg, 82, false)
-    for part in ["╭", "╰", "Potato Code v1.0.3", "garden-模型", "openai", "東京", "main",
+    for part in ["╭", "╰", "Potato Code v1.0.4", "garden-模型", "openai", "東京", "main",
         "AGENTS.md 1", "MEMORY.md 4", "Skills 0"] {
         assert wide.contains(part)
     }
     assert !wide.contains("\x1b") && !wide.contains("origin/main")
     assert welcome(ui, cfg, 82, true).contains("▀█▄█▀")
+    assert welcome(ui, cfg, 72, true).contains("Memory 4 · Skills 0")
     assert !welcome(ui, cfg, 71, true).contains("▀█▄█▀")
     assert !wide.contains("▀█▄█▀")
     let widths: Vec<u64> = [28, 44, 72, 104]

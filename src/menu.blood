@@ -8,41 +8,81 @@ priv struct Suggestion {
 
 priv fn catalog_commands(panel: Panel) -> Vec<Suggestion> {
     let commands: Vec<Suggestion> = []
-    commands.push(Suggestion { name: "/repo", hint: "Browse folders and switch projects", group: "Workspace" })
-    commands.push(Suggestion { name: "/cd", hint: "Switch directly with /cd <path>" })
-    commands.push(Suggestion { name: "/mkdir", hint: "Create a folder and work there" })
-    commands.push(Suggestion { name: "/pwd", hint: "Print the current folder path" })
-    commands.push(Suggestion { name: "/status", hint: "Show project, model and session" })
-    commands.push(Suggestion { name: "/reload", hint: "Refresh instructions, skills and memory" })
-    commands.push(Suggestion { name: "/help", hint: "Show all commands and shortcuts" })
-    commands.push(Suggestion { name: "/model", hint: "Show model or switch with /model <name>", group: "Models" })
-    if panel.models { commands.push(Suggestion { name: "/models", hint: "List local Ollama models" }) }
-    if panel.stop { commands.push(Suggestion { name: "/stop", hint: "Unload Ollama and keep this chat" }) }
+    commands.push(Suggestion { name: "/repo", hint: "Browse folders", group: "Workspace" })
+    commands.push(Suggestion { name: "/cd", hint: "Switch folders with /cd <path>" })
+    commands.push(Suggestion { name: "/mkdir", hint: "Create and open <path>" })
+    commands.push(Suggestion { name: "/pwd", hint: "Print working folder" })
+    commands.push(Suggestion { name: "/status", hint: "Project, model and session" })
+    commands.push(Suggestion { name: "/reload", hint: "Reload project context" })
+    commands.push(Suggestion { name: "/help", hint: "Commands and shortcuts" })
+    commands.push(Suggestion { name: "/model", hint: "Show model or switch to <name>", group: "Models" })
+    if panel.models { commands.push(Suggestion { name: "/models", hint: "Installed Ollama models" }) }
+    if panel.stop { commands.push(Suggestion { name: "/stop", hint: "Unload model and keep chat" }) }
     commands.push(Suggestion { name: "/providers", hint: "Show provider setup and keys" })
     commands.push(Suggestion { name: "/sessions", hint: "List saved conversations", group: "Conversation" })
-    commands.push(Suggestion { name: "/resume", hint: "Resume latest or use /resume <id>" })
-    commands.push(Suggestion { name: "/new", hint: "Start a fresh chat (also /clear)" })
-    commands.push(Suggestion { name: "/clear", hint: "Clear conversation and approvals" })
-    commands.push(Suggestion { name: "/context", hint: "Check estimated token usage" })
-    commands.push(Suggestion { name: "/compact", hint: "Summarize history with optional focus" })
-    commands.push(Suggestion { name: "/autocompact", hint: "Set threshold with <tokens> or off" })
-    commands.push(Suggestion { name: "/permissions", hint: "List approvals or /permissions reset", group: "Tools and access" })
-    commands.push(Suggestion { name: "/memory", hint: "Show preferences or /memory clear" })
-    commands.push(Suggestion { name: "/skills", hint: "List skills, then use /<skill-name>" })
+    commands.push(Suggestion { name: "/resume", hint: "Latest chat or 6+ ID characters" })
+    commands.push(Suggestion { name: "/new", hint: "Start a fresh chat" })
+    commands.push(Suggestion { name: "/clear", hint: "Reset chat and approvals" })
+    commands.push(Suggestion { name: "/context", hint: "Estimated token usage" })
+    commands.push(Suggestion { name: "/compact", hint: "Summarize chat with a focus" })
+    commands.push(Suggestion { name: "/autocompact", hint: "Set threshold <tokens|off>" })
+    commands.push(Suggestion { name: "/permissions", hint: "List approvals [reset]", group: "Tools and access" })
+    commands.push(Suggestion { name: "/memory", hint: "View saved memory [clear]" })
+    commands.push(Suggestion { name: "/skills", hint: "List available skills" })
     commands.push(Suggestion { name: "/mcp", hint: "Show approved MCP tools" })
     commands.push(Suggestion { name: "/quit", hint: "Close Potato Code (also /exit)" })
     commands.push(Suggestion { name: "/exit", hint: "Close Potato Code" })
     commands
 }
 
+priv fn help_lines(text: str, width: u64, indent: str) -> str {
+    let out = indent.clone()
+    let used = indent.len()
+    for word in text.split(" ") {
+        if used > indent.len() {
+            if used + 1 + word.str_width() >= width {
+                out.push("\n$indent")
+                used = indent.len()
+            } else {
+                out.push(" ")
+                used += 1
+            }
+        }
+        out.push(word)
+        used += word.str_width()
+    }
+    out
+}
+
 priv fn help_text(ui: Console, cfg: Config) -> str {
     let out = ""
+    let wide = ui.rich && ui.width >= 96
+    let second = false
+    let cell = if wide { std.num.min(ui.width - 1, 114) / 2 } else { 0 }
     for item in catalog_commands(Panel { models: builtin_ollama(cfg), stop: !unload_url(cfg).is_empty() }) {
-        if !item.group.is_empty() { out.push("\n${paint(ui.color, SPROUT, item.group)}\n") }
-        out.push("  ${paint(ui.color, ACCENT, cells(item.name, 15))} ${item.hint}\n")
+        if !item.group.is_empty() {
+            if second { out.push("\n") }
+            second = false
+            out.push("\n  ${paint(ui.color, SPROUT, item.group)}\n")
+        }
+        let label = paint(ui.color, ACCENT, cells(item.name, 14))
+        if wide {
+            out.push("  $label${cells(item.hint, cell - 16)}")
+            if second { out.push("\n") }
+            second = !second
+        } else if ui.rich && ui.width < 48 {
+            let description = help_lines(item.hint, ui.width, "    ")
+            out.push("  ${paint(true, ACCENT, item.name)}\n$description\n")
+        } else { out.push("  $label${item.hint}\n") }
     }
-    out.push("\nReadFile, Grep and Glob can share files with the provider.\nEdits, shell commands, memory writes and MCP require approval.\nUse y to allow once, n to deny or a to trust that tool for this session.\n")
-    if ui.rich { out.push("\n/ commands   ↑↓ navigate   Tab complete   Esc clear   Ctrl+D exit\n") }
+    if second { out.push("\n") }
+    let limit = if ui.rich { ui.width } else { 100 }
+    let rules = help_lines("Reads can share files with the provider. Edits, shell, memory writes and MCP ask first.", limit, "  ")
+    out.push("\n$rules\n")
+    if ui.rich {
+        let keys = if ui.width < 54 { "↑↓  Tab  Esc  Ctrl+D" } else { "↑↓ browse   Tab complete   Esc cancel   Ctrl+D exit" }
+        out.push("  ${paint(true, SKY, keys)}\n")
+    } else { out.push("  Reply y, n or always to approval prompts.\n") }
     out
 }
 
@@ -96,7 +136,8 @@ priv fn menu_key(mut ed: Editor, key: tui.KeyEvent, items: Vec<Suggestion>, pick
         if key.code == terminal.KEY_ENTER && (picking || ed.navigated || ed.field.text() == "/") {
             return .Some(.Submit(name.clone()))
         }
-        if key.code == terminal.KEY_TAB {
+        // A partial name must never run a command the user has not selected.
+        if key.code == terminal.KEY_TAB || (key.code == terminal.KEY_ENTER && name != ed.field.text()) {
             ed.field.set_text(name.clone())
             ed.selected = 0
             ed.navigated = false
@@ -113,14 +154,25 @@ priv fn menu_frame(items: Vec<Suggestion>, selected: u64, width: u64, count: u64
     let out = ""
     if count == 0 { return out }
     let first = std.u64.saturating_sub(std.num.min(selected + 1, items.len()), count)
+    let room = std.u64.saturating_sub(width, 3)
+    let label_width = std.num.min(if width < 54 { 10 } else { 16 }, room)
+    for i in first..first + count {
+        label_width = std.num.max(label_width, std.num.min(room / 2, items[i].name.str_width() + 2))
+    }
     for i in first..first + count {
         let row = items[i]
         let mark = if i == selected { " › " } else { "   " }
-        let room = width - 3
-        let label = std.num.min(room, std.num.max(16, std.num.min(room / 2, row.name.str_width() + 2)))
-        let style = if i == selected { ACCENT } else { "1" }
-        out.push("\r\n${paint(true, style, mark)}${paint(true, style, cells(visible(row.name, false), label))}")
-        if room > label { out.push(paint(true, MUTED, fit_label(row.hint, room - label))) }
+        let special = row.name == "." || row.name == ".." || (row.name == "/mkdir" && row.hint == "New folder")
+        let span = if width >= 34 { label_width } else if special { std.num.min(room, 8) } else { room }
+        let name = cells(fit_label(visible(row.name, false), span), span)
+        let place = if i == selected && items.len() > count && width >= 50 { "  ${i + 1}/${items.len()} " } else { "" }
+        let available = room - span - place.len()
+        let hint = cells(row.hint, available)
+        if i == selected {
+            out.push("\r\n${paint(true, FOCUS, "$mark$name$hint$place")}")
+        } else {
+            out.push("\r\n$mark${paint(true, SKY, name)}${paint(true, MUTED, hint)}")
+        }
     }
     out
 }

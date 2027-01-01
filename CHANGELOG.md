@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.4 (unreleased)
+
+- See the active folder, branch, model and context at a glance. Browse highlighted commands and use two-column help on wide terminals.
+- Install the optional **Potato Glass** Windows Terminal profile with `glass.ps1`. Use `-Remove` to uninstall it.
+- Complete partial commands before running them. Move through previous slash commands with the arrow keys.
+- Resume a conversation with a unique ID prefix of at least six characters. Check message counts in `/sessions`.
+- Stay in the folder picker after a missing path. Catch ambiguous Windows paths and keep the chat usable when another project's MCP configuration is malformed.
+
 ## 1.0.3
 
 Type `/` to find a command, then try `/repo` to open a folder or start a new project.

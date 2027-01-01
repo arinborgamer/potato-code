@@ -214,7 +214,8 @@ priv fn list_sessions(project: Project, cfg: Config, current: str) -> str
     let out = "Recent sessions (newest first)\n"
     for row in rows {
         let mark = if row.id == current { "*" } else { " " }
-        out.push("$mark ${row.id}  ${row.model}\n")
+        let unit = if row.messages == 1 { "message" } else { "messages" }
+        out.push("$mark ${row.id}  ${visible(row.model, false)}  ·  ${row.messages} $unit\n")
     }
     out
 }
@@ -231,6 +232,14 @@ priv fn resume_session(project: Project, cfg: Config, wanted: str) -> Resume
             let latest = recent_sessions(dir, index, project, cfg, 1)?
             if latest.is_empty() { fail missing_session() }
             id = latest[0].id.clone()
+        }
+        if id.len() >= 6 && id.len() < 24 {
+            let matches: Vec<str> = []
+            for entry in recent_sessions(dir, index, project, cfg, std.u64.MAX)? {
+                if entry.id.starts_with(id) { matches.push(entry.id.clone()) }
+            }
+            if matches.len() > 1 { fail Problem { message: "Several sessions match. Use more characters from /sessions." } }
+            if matches.len() == 1 { id = matches[0].clone() }
         }
         if !valid_id(id) { fail missing_session() }
         let reader = session_reader(std.path.join(dir, "$id.jsonl"))?
