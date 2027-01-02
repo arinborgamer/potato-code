@@ -128,7 +128,10 @@ test "Welcome and input boxes measure terminal cells and keep controls out of mo
         assert wide.contains(part)
     }
     assert !wide.contains("\x1b") && !wide.contains("origin/main")
-    assert welcome(ui, cfg, 82, true).contains("▀█▄█▀")
+    let dashboard_box = welcome(ui, cfg, 82, true)
+    for row in ["      ▀█▄█▀", "    ▄██████▄", "   ██▀▀█▀▀██", "    ▀█▄▄██▀"] {
+        assert dashboard_box.contains(row)
+    }
     assert welcome(ui, cfg, 72, true).contains("Memory 4 · Skills 0")
     assert !welcome(ui, cfg, 71, true).contains("▀█▄█▀")
     assert !wide.contains("▀█▄█▀")

@@ -327,7 +327,8 @@ priv fn welcome(ui: Console, cfg: Config, cols: u64, color: bool) -> str {
 priv fn dashboard(ui: Console, cfg: Config, width: u64, header: str) -> str {
     let edge = paint(true, EDGE, "│")
     let out = header.clone()
-    let pixels: Vec<str> = ["     ▀█▄█▀", "   ▄██████▄", "  ██████████", "  ██▀▀██▀▀██", "  ▀███▄▄███▀", "    ▀▀▀▀▀▀"]
+    // Center the original four-row mascot without stretching it to fill the dashboard.
+    let pixels: Vec<str> = ["", "      ▀█▄█▀", "    ▄██████▄", "   ██▀▀█▀▀██", "    ▀█▄▄██▀", ""]
     let folder = visible(working_folder(ui.project), false)
     let branch = git_branch(ui.project.git)
     let provider = provider_name(cfg.provider)
@@ -339,7 +340,7 @@ priv fn dashboard(ui: Console, cfg: Config, width: u64, header: str) -> str {
     let labels: Vec<str> = ["Model", "Folder", "Branch", "Loaded"]
     let values: Vec<str> = ["$model  ·  $provider", folder, branch, loaded]
     for i in 0..pixels.len() {
-        let shade = if i == 0 { SPROUT } else if i >= 4 { "38;2;232;152;68" } else { ACCENT }
+        let shade = if i == 1 { SPROUT } else if i == 4 { "38;2;232;152;68" } else { ACCENT }
         let avatar = paint(true, shade, cells(pixels[i], 16))
         let content = if i < 4 {
             let key = paint(true, MUTED, cells(labels[i], 10))
