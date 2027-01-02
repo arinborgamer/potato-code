@@ -246,7 +246,11 @@ priv fn repl(opts: Options) -> u8
             let home = std.sys.home_dir() ?? cwd.clone()
             // Keep the temporary chooser out of the shell and chat scrollback.
             output("\x1b[?1049h\x1b[H")?
-            defer { output("\x1b[?1049l") catch { Problem { .. } => {} } }
+            defer {
+                output("\x1b[?1049l") catch {
+                    Problem { .. } => std.sys.Stdio.eprintln("Could not restore the terminal after project selection.")
+                }
+            }
             loop {
                 let choice = choose_project(mut ui, cwd, home)?
                 let .Some(dest) = choice else { return 0 }
