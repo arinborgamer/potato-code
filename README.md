@@ -8,9 +8,9 @@ https://github.com/user-attachments/assets/bbf8cc68-9c1d-461b-9959-c5de160550b8
 
 Choose **Ollama, Anthropic, OpenAI, NVIDIA NIM, Groq, OpenRouter or a custom API**. Review proposed edits, approve commands and resume your conversation later.
 
-The published v1.0.3 Windows x64 client is **1.94 MiB**, excluding model weights and external tools. The [application source](src) is entirely Blood. GitHub’s language chart currently omits `.blood` files. PowerShell runs benchmarks and integration tests and installs the optional terminal profile. Python handles an optional legacy session import. The batch file launches the Windows client.
+The Windows x64 client fits in **under 2.5 MiB**, excluding model weights and external tools. The [agent](src) is written in Blood with a small [C bridge](src/picker_win.c) for Windows file dialogs. GitHub’s language chart currently omits `.blood` files. PowerShell runs benchmarks and integration tests and installs the optional terminal profile. Python handles an optional legacy session import. The batch file launches the Windows client.
 
-[Download v1.0.3](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.3) · [Quickstart](#quickstart) · [Benchmarks](#windows-cli-benchmarks) · [Commands](#commands) · [Providers](#providers) · [Build from source](#build-from-source) · [MIT license](LICENSE)
+[Download v1.0.4](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.4) · [Quickstart](#quickstart) · [Benchmarks](#windows-cli-benchmarks) · [Commands](#commands) · [Providers](#providers) · [Build from source](#build-from-source) · [MIT license](LICENSE)
 
 ## Live demo
 
@@ -42,10 +42,10 @@ The published v1.0.3 Windows x64 client is **1.94 MiB**, excluding model weights
 
 For a local chat, install [Ollama](https://ollama.com/download), start it and run `ollama list`. If you have no local models, `ollama pull granite4:3b` downloads one example. Check available RAM before downloading large models.
 
-Download the [Windows x64 ZIP](https://github.com/arinborgamer/potato-code/releases/download/v1.0.3/potato-code-v1.0.3-windows-x86_64.zip). Check its SHA-256 against the [archive checksums](https://github.com/arinborgamer/potato-code/releases/download/v1.0.3/SHA256SUMS.txt) before extracting.
+Download the [Windows x64 ZIP](https://github.com/arinborgamer/potato-code/releases/download/v1.0.4/potato-code-v1.0.4-windows-x86_64.zip). Check its SHA-256 against the [archive checksums](https://github.com/arinborgamer/potato-code/releases/download/v1.0.4/SHA256SUMS.txt) before extracting.
 
 ```powershell
-Get-FileHash .\potato-code-v1.0.3-windows-x86_64.zip -Algorithm SHA256
+Get-FileHash .\potato-code-v1.0.4-windows-x86_64.zip -Algorithm SHA256
 ```
 
 Use a trusted working directory. Install `curl` for model requests, Git for branch and status information, and Bash for the shell tool. On Windows, [Git for Windows](https://gitforwindows.org/) supplies `git.exe` and `bash.exe`. Put the preferred Bash on `PATH`. If Windows reports a missing `VCRUNTIME140.dll`, install the [Microsoft x64 C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
@@ -76,7 +76,7 @@ On a fresh interactive Ollama launch the client checks the local [model list](ht
 
 Use `--model auto` with the built-in Ollama server to request discovery explicitly, including in scripts. Otherwise piped input, an explicit URL or model, and resumed sessions skip startup discovery. Include `--model` in scripts and when using a proxy. Otherwise a new session that skips discovery uses the `llama3.2` default.
 
-On Linux x86-64, extract the [Linux archive](https://github.com/arinborgamer/potato-code/releases/download/v1.0.3/potato-code-v1.0.3-linux-x86_64.tar.gz). For experimental macOS ARM64 support, [build from source](#build-from-source). Run `./potato-code --help` to check the installation. Once `potato-code` is on your path, replace each placeholder with a model ID from your provider and run from your project.
+On Linux x86-64, extract the [Linux archive](https://github.com/arinborgamer/potato-code/releases/download/v1.0.4/potato-code-v1.0.4-linux-x86_64.tar.gz). For experimental macOS ARM64 support, [build from source](#build-from-source). Run `./potato-code --help` to check the installation. Once `potato-code` is on your path, replace each placeholder with a model ID from your provider and run from your project.
 
 ```sh
 # With ANTHROPIC_API_KEY already set
@@ -94,7 +94,7 @@ potato-code --provider custom --base-url http://127.0.0.1:8000/v1 --model local-
 
 ### Interactive shell
 
-The upcoming 1.0.4 build adds a split welcome panel, a highlighted command menu and two-column help on wide terminals. Narrow windows switch to a compact layout. Use `--no-color` for plain text.
+Potato Code 1.0.4 adds a split welcome panel, a highlighted command menu and two-column help on wide terminals. Narrow windows switch to a compact layout. Use `--no-color` for plain text.
 
 The shell keeps the conversation in your terminal’s scrollback. The welcome panel shows whether tools are enabled and counts `AGENTS.md` files, saved memory lines and skill descriptions. The prompt shows the model, branch, context percentage and `/help`. Wider terminals also show a context meter. When you grant standing approvals, the status line shows their count. Use `/permissions` to inspect them or `/permissions reset` to revoke them.
 
@@ -333,7 +333,7 @@ The agent stops after 16 tool rounds per prompt, with at most 32 calls per round
 
 ## Build from source
 
-The checkout contains source and the Windows launcher. [Download a verified release](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.3) or build the executable beside `Potato Code.cmd` before starting it.
+The checkout contains source and the Windows launcher. [Download a verified release](https://github.com/arinborgamer/potato-code/releases/tag/v1.0.4) or build the executable beside `Potato Code.cmd` before starting it.
 
 The smoke and launcher scripts require **PowerShell 7.2 or later** (`pwsh`). Windows PowerShell 5.1 cannot run them. If Clang is outside the usual install directories, set `$env:BLOOD_CC = 'D:\LLVM\bin\clang.exe'` in PowerShell or `export BLOOD_CC=/path/to/clang` in a Unix shell before running Blood.
 
@@ -377,7 +377,7 @@ blood --frozen build --release --opt z --lto full -o potato-code
 
 Run `pwsh -NoProfile -File ./tests/smoke.ps1 -Binary ./potato-code.exe` on Windows or substitute `./potato-code` on Unix. The [test suite](tests) uses `std.sys.MemFs`, captured I/O and injected layers. CLI checks use loopback SSE and JSON fixtures, a disposable Git worktree and a local MCP subprocess. They need no provider account. Run `pwsh -NoProfile -File ./tests/launcher.ps1` on Windows to check argument boundaries in a directory with spaces.
 
-The 1.0.4 Windows candidate passed **120/120 tests** in development and release modes, **66/66 CLI checks**, and separate checks for the Windows launcher and optional terminal profile. Windows Terminal opened the native Browse folders, Create a folder and Open a file dialogs. Automated tests cover returning a selected folder or file and canceling the picker. Run `pwsh -NoProfile -File ./tests/glass.ps1` to check profile installation, updates and removal in a temporary folder. Hosted provider checks use local fixtures.
+The local 1.0.4 Windows build passed **120/120 tests** in development and release modes, **66/66 CLI checks**, and separate checks for the Windows launcher and optional terminal profile. Windows Terminal opened the native Browse folders, Create a folder and Open a file dialogs. Automated tests cover returning a selected folder or file and canceling the picker. Run `pwsh -NoProfile -File ./tests/glass.ps1` to check profile installation, updates and removal in a temporary folder. Hosted provider checks use local fixtures.
 
 The [workflow](.github/workflows/release.yml) checks Windows x64 and Linux x64 on pushes and pull requests. Tags publish those two platforms after checks pass. Manual runs also test experimental macOS ARM64 builds. See [Contributing](CONTRIBUTING.md).
 

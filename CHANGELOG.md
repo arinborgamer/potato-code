@@ -1,9 +1,10 @@
 # Changelog
 
-## 1.0.4 (unreleased)
+## 1.0.4
 
 - Use the native Windows file dialog to select a folder, create a folder with **New folder**, or open a file's parent as the project.
 
+- Keep the startup menu and its mascot out of chat scrollback after choosing a project.
 - Choose a project before loading its instructions. Browse from home, switch Windows drives, paste a path or create a nested project anywhere you have write access. Use `--here` to start in the current directory.
 
 - See the active folder, branch, model and context at a glance. Browse highlighted commands and use two-column help on wide terminals.
