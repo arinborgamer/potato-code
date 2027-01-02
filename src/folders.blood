@@ -15,13 +15,49 @@ priv fn drive_roots(mask: u32) -> Vec<str> {
 }
 
 // Select the working directory before discovering instructions or starting MCP.
+@derive(Copy)
+priv enum PickMode { Folder, File, Create }
+
+priv fn native_project(mut ui: Console, home: str, choice: str) -> Option<str>
+    needs { std.sys.Fs, std.sys.Stdio, PanelInput } fails { Problem } {
+    let mode = if choice == "5" { PickMode.File } else if choice == "3" { PickMode.Create } else { PickMode.Folder }
+    let path = PanelInput.pick(home, mode) catch {
+        Problem { message } => {
+            output("$message\n")?
+            if mode is .File { return .None }
+            return browse_folder(mut ui, home, home, mode is .Create)?
+        }
+    }
+    let .Some(selected) = path else { return .None }
+    if mode is .File {
+        let info = std.sys.Fs.stat(selected) ?? fail Problem { message: "Cannot open the selected file." }
+        if !(info.kind is .File) { fail Problem { message: "Select an existing file." } }
+        let parent = std.path.parent_in(std.path.host_flavor(), selected) ?? fail Problem { message: "Cannot find the selected file's folder." }
+        let folder = open_folder(parent)?
+        ui.selected_file = move selected
+        return .Some(folder)
+    }
+    .Some(open_folder(selected)?)
+}
+
 priv fn choose_project(mut ui: Console, cwd: str, home: str) -> Option<str>
     needs { std.sys.Fs, std.sys.Stdio, PanelInput } fails { Problem } {
     loop {
         output(project_heading(ui, cwd, home))?
-        let .Some(choice) = PanelInput.read(mut ui, Panel { chooser: true })? else { return .None }
+        let .Some(choice) = PanelInput.read(mut ui, Panel { chooser: true, native_picker: ui.native_picker })? else { return .None }
         if choice == "4" { return .Some(cwd.clone()) }
-        if choice == "1" || choice == "3" {
+        ui.selected_file = ""
+        if ui.native_picker && (choice == "1" || choice == "3" || choice == "5") {
+            let picked = native_project(mut ui, home, choice) catch {
+                Problem { message } => {
+                    std.sys.Stdio.eprintln(visible(message, false))
+                    continue
+                }
+            }
+            if picked.is_some() { return picked }
+            continue
+        }
+        if choice == "1" || choice == "3" || (ui.native_picker && choice == "6") {
             let picked = browse_folder(mut ui, home, home, choice == "3")?
             if picked.is_some() { return picked }
             continue

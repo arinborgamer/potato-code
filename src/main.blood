@@ -236,7 +236,10 @@ priv fn repl(opts: Options) -> u8
     let rich = interactive && color && width >= 24
     let ui = Console { input: std.bytes.Bytes.new(), color, rich, width }
     if rich {
-        if std.os.target_os() == 2u8 { ui.roots = drive_roots(ConsoleHandles.drive_mask()) }
+        if std.os.target_os() == 2u8 {
+            ui.roots = drive_roots(ConsoleHandles.drive_mask())
+            ui.native_picker = true
+        }
         else { ui.roots = ["/"] }
         if !opts.here && !opts.resume && opts.session.is_none() {
             let cwd = std.path.resolve(".") ?? fail Problem { message: "Cannot determine current folder." }
@@ -245,6 +248,7 @@ priv fn repl(opts: Options) -> u8
                 let choice = choose_project(mut ui, cwd, home)?
                 let .Some(dest) = choice else { return 0 }
                 if dest == cwd || change_folder(dest) { break }
+                ui.selected_file = ""
                 output("Cannot enter folder. Check access and path length.\n")?
             }
         }
@@ -266,6 +270,9 @@ priv fn repl(opts: Options) -> u8
         output("$title  $label\n")?
     }
     if cfg.model.is_empty() { output("$MODEL_HINT\n")? }
+    if !ui.selected_file.is_empty() {
+        output("Selected file  ${visible(ui.selected_file, false)}\n")?
+    }
     if !history.is_empty() { output("Resumed ${visible(ui.session.id, false)}\n")? }
     if cfg.tools {
         setup_mcp(mut ui, mut cfg) catch {
@@ -292,6 +299,7 @@ priv fn repl(opts: Options) -> u8
                 let previous = std.path.resolve(".") ?? fail Problem { message: "Cannot read the current path." }
                 if change_folder(path) {
                     ui.previous = move previous
+                    ui.selected_file = ""
                     // Once cwd changes, any initialization failure must stop this
                     // client rather than dispatch against stale workspace state.
                     ui.project = discover()?

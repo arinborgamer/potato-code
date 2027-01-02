@@ -10,7 +10,12 @@ priv struct ConsoleHandle { priv addr: u64 }
 @repr(C)
 priv struct DirectoryPath { units: [u16; 4096] }
 
+@repr(C)
+priv struct PickedPath { bytes: [u8; 16384] }
+
 priv extern service ConsoleHandles {
+    @target(os: "windows")
+    fn pick_path(directory: std.ffi.CStr, mode: u32, mut out: PickedPath, cap: i32) -> i32 = "potato_pick_path";
     @target(os: "windows")
     fn drive_mask() -> u32 = "GetLogicalDrives";
     @target(os: "windows")

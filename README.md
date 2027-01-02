@@ -185,10 +185,12 @@ The profile uses [Windows Terminal acrylic](https://learn.microsoft.com/en-us/wi
 
 In 1.0.4, use the arrow keys or type a number and press Enter to choose where to start. Potato Code loads instructions, skills and MCP settings after you select the project.
 
-1. **Browse folders** starts at your home folder. Pick a drive on Windows, enter a folder, or choose `..` to go up. Select **Work here** to finish.
+1. **Browse folders** opens the Windows file dialog on Windows and the terminal browser on Linux. Use the sidebar or address bar to switch drives, and select the folder to start.
 2. **Enter a path** opens an existing folder. Paste a full path, including spaces, or use `~` for home.
-3. **Create a folder** lets you browse to a parent, select **Create here**, then enter a name. You can also paste a new full path like `D:\Projects\My App`. Potato Code creates missing directories and opens the new project.
+3. **Create a folder** opens the Windows folder dialog. Navigate to the location, use **New folder**, give it a name, and select it. In the terminal browser, use **Create here** or paste a new full path like `D:\Projects\My App`.
 4. **Current folder** starts in the directory shown at the top.
+5. **Open a file** on Windows starts in the selected file's parent folder and prints its path. Selecting the file leaves its contents untouched.
+6. **Terminal browser** on Windows lets you navigate drives and folders entirely inside the terminal.
 
 Esc backs out of a picker and exits from the startup menu. Use `--here` to skip the chooser. Resumed sessions, piped input, plain text mode and terminals narrower than 24 columns start in the current directory.
 
@@ -375,7 +377,7 @@ blood --frozen build --release --opt z --lto full -o potato-code
 
 Run `pwsh -NoProfile -File ./tests/smoke.ps1 -Binary ./potato-code.exe` on Windows or substitute `./potato-code` on Unix. The [test suite](tests) uses `std.sys.MemFs`, captured I/O and injected layers. CLI checks use loopback SSE and JSON fixtures, a disposable Git worktree and a local MCP subprocess. They need no provider account. Run `pwsh -NoProfile -File ./tests/launcher.ps1` on Windows to check argument boundaries in a directory with spaces.
 
-The 1.0.4 Windows candidate passed **118/118 tests** in development and release modes, **66/66 CLI checks**, and separate checks for the Windows launcher and optional terminal profile. Twelve additional terminal scenarios covered project selection, creation on a second drive, Unicode paths, cancellation and narrow windows. Run `pwsh -NoProfile -File ./tests/glass.ps1` to test profile installation, updates and removal in a temporary folder. Hosted provider checks use local fixtures.
+The 1.0.4 Windows candidate passed **120/120 tests** in development and release modes, **66/66 CLI checks**, and separate checks for the Windows launcher and optional terminal profile. Windows Terminal opened the native Browse folders, Create a folder and Open a file dialogs. Automated tests cover returning a selected folder or file and canceling the picker. Run `pwsh -NoProfile -File ./tests/glass.ps1` to check profile installation, updates and removal in a temporary folder. Hosted provider checks use local fixtures.
 
 The [workflow](.github/workflows/release.yml) checks Windows x64 and Linux x64 on pushes and pull requests. Tags publish those two platforms after checks pass. Manual runs also test experimental macOS ARM64 builds. See [Contributing](CONTRIBUTING.md).
 

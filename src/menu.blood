@@ -92,11 +92,15 @@ priv fn suggestions(text: str, panel: Panel, skills: Vec<Skill>) -> Vec<Suggesti
     if panel.creating || panel.entering { return matches }
     if panel.chooser {
         let choices: Vec<Suggestion> = [
-            Suggestion { name: "1", label: "1  Browse folders", hint: "Explore from home or switch drives" },
+            Suggestion { name: "1", label: "1  Browse folders", hint: if panel.native_picker { "Open Windows file dialog" } else { "Explore from home or switch drives" } },
             Suggestion { name: "2", label: "2  Enter a path", hint: "Open an existing folder" },
-            Suggestion { name: "3", label: "3  Create a folder", hint: "Choose a location and name it" },
+            Suggestion { name: "3", label: "3  Create a folder", hint: if panel.native_picker { "Use New folder in the Windows dialog" } else { "Choose a location and name it" } },
             Suggestion { name: "4", label: "4  Current folder", hint: "Work in the folder shown above" }
         ]
+        if panel.native_picker {
+            choices.push(Suggestion { name: "5", label: "5  Open a file", hint: "Use the file's folder as the project" })
+            choices.push(Suggestion { name: "6", label: "6  Terminal browser", hint: "Browse folders inside the terminal" })
+        }
         if text.is_empty() { return choices }
         for item in choices {
             if text == item.name { matches.push(item.clone()) }

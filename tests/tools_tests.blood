@@ -9,6 +9,11 @@ priv layer Shell.Fixture: Shell {
 }
 
 priv layer PanelInput.Fixture: PanelInput needs { std.sys.Stdio } {
+    fn pick(directory: str, mode: PickMode) -> Option<str> fails { Problem } {
+        if mode is .File { return .Some("${directory}/Other Projects/notes.txt") }
+        if mode is .Create { return .Some("${directory}/Other Projects/New Folder") }
+        .None
+    }
     fn read(mut ui: Console, panel: Panel) -> Option<str> fails { Problem } {
         if !panel.approval.is_empty() { output(approval_bar(ui.width))? }
         read_line(mut ui)?

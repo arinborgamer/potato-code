@@ -1,5 +1,28 @@
 namespace potato_code
 
+test "Windows picker actions expose file selection and a terminal fallback" {
+    let panel = Panel { chooser: true, native_picker: true }
+    let options = suggestions("", panel, [])
+    assert options.len() == 6
+    assert menu_frame(options, 0, 23, 6).contains("5  Open a file")
+    assert menu_frame(options, 0, 23, 6).contains("6  Terminal browser")
+    assert suggestions("5", panel, [])[0].name == "5"
+}
+
+test "Native picker cancellation and file selection do not read file contents" {
+    provide { OfflineTools } {
+        let ui = console()
+        ui.native_picker = true
+        std.sys.Fs.make_dir_all("user/Other Projects/New Folder")?
+        std.sys.write_text("user/Other Projects/notes.txt", "fixture")?
+        assert native_project(mut ui, "user", "1")?.is_none()
+        assert ui.selected_file.is_empty()
+        assert native_project(mut ui, "user", "5")? == .Some(open_folder("user/Other Projects")?)
+        assert ui.selected_file == "user/Other Projects/notes.txt"
+        assert native_project(mut ui, "user", "3")? == .Some(open_folder("user/Other Projects/New Folder")?)
+    }
+}
+
 test "The project menu offers every startup action and keeps absolute paths literal" {
     let panel = Panel { chooser: true }
     let items = suggestions("", panel, [])
