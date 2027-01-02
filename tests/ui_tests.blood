@@ -1,5 +1,47 @@
 namespace potato_code
 
+test "The project menu offers every startup action and keeps absolute paths literal" {
+    let panel = Panel { chooser: true }
+    let items = suggestions("", panel, [])
+    assert items.len() == 4
+    for width in [23u64, 40u64, 99u64] {
+        let frame = menu_frame(items, 0, width, 4)
+        assert frame.contains("Browse folders") && frame.contains("Enter a path")
+        assert frame.contains("Create a folder") && frame.contains("Current folder")
+    }
+    assert suggestions("3", panel, [])[0].name == "3"
+    assert suggestions("/tmp/new app", panel, [])[0].name == "/tmp/new app"
+    assert suggestions("/tmp", Panel { entering: true }, []).is_empty()
+    assert drive_roots(0) == []
+    assert drive_roots(12) == ["C:\\", "D:\\"]
+    let ui = console()
+    ui.roots = drive_roots(12)
+    assert project_heading(ui, "app", "user").contains("██▀▀█▀▀██")
+    let parent = Panel { parent: true, folders: ["/mkdir", "..", "one", "two", "three", "four", "five"] }
+    for width in 23..80 {
+        ui.width = width
+        assert project_heading(ui, "app", "user").contains("Potato Code")
+        assert menu_frame(suggestions("", parent, []), 0, width, 6).contains("Create here")
+    }
+}
+
+test "Startup can choose a folder outside the launch tree and create under the selected parent" {
+    provide { OfflineTools } {
+        let ui = console()
+        std.sys.Fs.make_dir_all("apps/potato")?
+        std.sys.Fs.make_dir_all("user/Other Projects")?
+        std.sys.Stdio.Capture.feed_text("1\nOther Projects\n.\n2\n~/Other Projects\n3\nOther Projects\n/mkdir\nGarden/new app\n4\n")
+        let target = open_folder("user/Other Projects")?
+        assert choose_project(mut ui, "apps/potato", "user")? == .Some(target.clone())
+        assert choose_project(mut ui, "apps/potato", "user")? == .Some(target)
+        let created = choose_project(mut ui, "apps/potato", "user")?
+        assert created == .Some(open_folder("user/Other Projects/Garden/new app")?)
+        assert !std.sys.Fs.exists("apps/potato/Garden")?
+        assert choose_project(mut ui, "apps/potato", "user")? == .Some("apps/potato")
+        assert choose_project(mut ui, "apps/potato", "user")?.is_none()
+    }
+}
+
 test "Partial slash commands complete before execution and narrow menus keep labels" {
     let ed = new_editor([])
     ed.field.set_text("/sta")

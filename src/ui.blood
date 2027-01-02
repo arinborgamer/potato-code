@@ -9,6 +9,7 @@ priv const INPUT_QUEUE_LIMIT: u64 = INPUT_LIMIT + 16
 /// One input buffer for the REPL and approval prompts. A pipe can deliver several
 /// complete lines, or just the first few bytes of a Unicode character, per read.
 priv struct Console {
+    roots: Vec<str> = []
     previous: str = ""
     input: std.bytes.Bytes
     project: Project = Project {}
@@ -282,7 +283,7 @@ priv fn box_line(label: str, text: str, width: u64, color: bool) -> str {
 
 priv fn welcome(ui: Console, cfg: Config, cols: u64, color: bool) -> str {
     let width = std.num.min(PANEL_WIDTH, cols)
-    let title = "Potato Code v1.0.4"
+    let title = APP_TITLE
     if width < 24 { return "${cells(title, width)}\n" }
     let brand = paint(color, ACCENT, title)
     let mode = if !cfg.tools { "chat only" } else { "tools enabled" }
@@ -322,13 +323,45 @@ priv fn welcome(ui: Console, cfg: Config, cols: u64, color: bool) -> str {
     out
 }
 
+priv const APP_TITLE: str = "Potato Code v1.0.4"
+
+priv fn mascot_rows() -> Vec<str> {
+    let pixels: Vec<str> = ["      ▀█▄█▀", "    ▄██████▄", "   ██▀▀█▀▀██", "    ▀█▄▄██▀"]
+    let rows: Vec<str> = []
+    for i in 0..pixels.len() {
+        let shade = if i == 0 { SPROUT } else if i == 3 { "38;2;232;152;68" } else { ACCENT }
+        rows.push(paint(true, shade, cells(pixels[i], 16)))
+    }
+    rows
+}
+
+priv fn project_heading(ui: Console, cwd: str, home: str) -> str {
+    let title = paint(true, ACCENT, APP_TITLE)
+    let width = std.u64.saturating_sub(std.num.min(ui.width, PANEL_WIDTH), 1)
+    let current = visible(cwd, false)
+    if width < 60 {
+        let shown = fit_label(current, std.u64.saturating_sub(width, 2))
+        return "\n  $title\n  ${paint(true, MUTED, "Current folder")}\n  $shown\n\n"
+    }
+    let pixels = mascot_rows()
+    let room = width - 29
+    let path = fit_label(current, room)
+    let user = fit_label(visible(home, false), room)
+    let out = "\n ${pixels[0]}  $title\n"
+    out.push(" ${pixels[1]}  ${paint(true, MUTED, "Current")}   $path\n")
+    out.push(" ${pixels[2]}  ${paint(true, MUTED, "Home")}      $user\n")
+    let places = fit_label(std.text.join(ui.roots, "   "), room)
+    let label = if std.os.target() is .Windows { "Drives" } else { "Root" }
+    out.push(" ${pixels[3]}  ${paint(true, MUTED, cells(label, 10))}${paint(true, SKY, places)}\n\n")
+    out
+}
+
 // Measure all labels before inserting ANSI escapes. The terminal owns the
 // background, so the same layout works on an opaque or translucent surface.
 priv fn dashboard(ui: Console, cfg: Config, width: u64, header: str) -> str {
     let edge = paint(true, EDGE, "│")
     let out = header.clone()
-    // Center the original four-row mascot without stretching it to fill the dashboard.
-    let pixels: Vec<str> = ["", "      ▀█▄█▀", "    ▄██████▄", "   ██▀▀█▀▀██", "    ▀█▄▄██▀", ""]
+    let pixels = mascot_rows()
     let folder = visible(working_folder(ui.project), false)
     let branch = git_branch(ui.project.git)
     let provider = provider_name(cfg.provider)
@@ -339,9 +372,8 @@ priv fn dashboard(ui: Console, cfg: Config, width: u64, header: str) -> str {
         else { "Agents ${ui.loaded.agents} · Memory ${ui.loaded.memory} · Skills ${ui.skills.len()}" }
     let labels: Vec<str> = ["Model", "Folder", "Branch", "Loaded"]
     let values: Vec<str> = ["$model  ·  $provider", folder, branch, loaded]
-    for i in 0..pixels.len() {
-        let shade = if i == 1 { SPROUT } else if i == 4 { "38;2;232;152;68" } else { ACCENT }
-        let avatar = paint(true, shade, cells(pixels[i], 16))
+    for i in 0..6 {
+        let avatar = if i == 0 || i == 5 { cells("", 16) } else { pixels[i - 1].clone() }
         let content = if i < 4 {
             let key = paint(true, MUTED, cells(labels[i], 10))
             let value = cells(fit_label(values[i], space), space)
@@ -362,6 +394,9 @@ priv fn dashboard(ui: Console, cfg: Config, width: u64, header: str) -> str {
 priv fn fit_label(text: str, size: u64) -> str { ui.tokens.fit(text, size, .Middle) }
 
 priv struct Panel {
+    chooser: bool = false
+    entering: bool = false
+    parent: bool = false
     creating: bool = false
     models: bool = false
     stop: bool = false
@@ -435,7 +470,10 @@ priv fn input_frame(panel: Panel, text: str, caret: u64, cols: u64, rows: u64) -
     let left = ui.tokens.fit(before, keep, .Left)
     let gap = space - left.str_width()
     let right = if text.is_empty() {
-        let hint = if panel.creating { "New name or path…" }
+        let hint = if panel.chooser { if gap < 35 { "Choose or paste" } else { "Choose below or paste a folder path" } }
+            else if panel.entering { "Folder path…" }
+            else if panel.creating { "New name or path…" }
+            else if panel.parent { "Find a parent or type a new path…" }
             else if panel.folders.is_empty() {
                 if gap < 39 { "Ask for a change" } else { "Ask for a change or type / for commands" }
             } else if gap < 31 { "Filter or paste" } else { "Filter folders or paste a path…" }
@@ -444,7 +482,9 @@ priv fn input_frame(panel: Panel, text: str, caret: u64, cols: u64, rows: u64) -
     let rule = std.text.repeat("─", width - 2)
     let edge = paint(true, EDGE, "│")
     let prompt = paint(true, ACCENT, ">")
-    let status = if panel.creating { fit_label(if width < 36 { "Enter create  Esc" } else { "Enter create and open   Esc cancel" }, width - 2) }
+    let status = if panel.chooser { fit_label(if width < 46 { "↑↓  1–4  Enter  Esc" } else { "↑↓ choose   1–4 select   Enter open   Esc exit" }, width - 2) }
+    else if panel.entering { fit_label("Enter open   Esc back", width - 2) }
+    else if panel.creating { fit_label(if width < 36 { "Enter create  Esc" } else { "Enter create and open   Esc cancel" }, width - 2) }
     else if panel.folders.is_empty() && text.starts_with("/") && command_end(text) == text.len() {
         let hint = if width < 22 { "↑↓  Tab" } else if width < 54 { "↑↓  Tab  Enter  Esc" }
             else { "↑↓ browse   Tab complete   Enter select   Esc clear" }
@@ -453,7 +493,8 @@ priv fn input_frame(panel: Panel, text: str, caret: u64, cols: u64, rows: u64) -
         else if width < 22 { "↑↓  Esc" }
         else if width < 45 { "↑↓  Enter open  Esc" }
         else { "↑↓ browse   Enter open/select   Esc cancel" }
-    let section = if panel.creating { "New folder" } else if !panel.folders.is_empty() { "Folders" }
+    let section = if panel.chooser { "Choose a project" } else if panel.entering { "Enter a path" }
+        else if panel.parent { "Choose parent" } else if panel.creating { "New folder" } else if !panel.folders.is_empty() { "Folders" }
         else if text.starts_with("/") && command_end(text) == text.len() { "Commands" } else { "Prompt" }
     let top = if width >= 32 {
         let head = paint(true, SKY, "╭─ $section ")
@@ -587,7 +628,7 @@ priv fn panel_loop(mut host: terminal.Host, mut ui: Console, panel: Panel) -> Op
     }
     let _ = host.write("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l")
     let extra: u64 = 0
-    let picking = !panel.folders.is_empty()
+    let picking = panel.chooser || !panel.folders.is_empty()
     let high: u16 = 0
     let last_cols: u64 = 0
     let last_rows: u64 = 0
@@ -646,8 +687,9 @@ priv fn panel_loop(mut host: terminal.Host, mut ui: Console, panel: Panel) -> Op
                 if !picking && editor.index < ui.recall.len() && (code == terminal.KEY_UP || code == terminal.KEY_DOWN) {
                     items.clear()
                 }
-                if panel.creating && (code == terminal.KEY_UP || code == terminal.KEY_DOWN) { continue }
-                if panel.creating && kind != terminal.KEY_RELEASE && (code == terminal.KEY_ESCAPE
+                let path_input = panel.creating || panel.entering
+                if path_input && (code == terminal.KEY_UP || code == terminal.KEY_DOWN) { continue }
+                if path_input && kind != terminal.KEY_RELEASE && (code == terminal.KEY_ESCAPE
                     || (code == 'c' && (mods & terminal.MOD_CTRL) != 0)) { return .None }
                 if menu_key(mut editor, key, items, picking) is .Some(result) {
                     if result is .Quit { return .None }

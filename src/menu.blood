@@ -1,6 +1,7 @@
 namespace potato_code
 
 priv struct Suggestion {
+    label: str = ""
     name: str
     hint: str
     group: str = ""
@@ -88,23 +89,40 @@ priv fn help_text(ui: Console, cfg: Config) -> str {
 
 priv fn suggestions(text: str, panel: Panel, skills: Vec<Skill>) -> Vec<Suggestion> {
     let matches: Vec<Suggestion> = []
-    if panel.creating { return matches }
+    if panel.creating || panel.entering { return matches }
+    if panel.chooser {
+        let choices: Vec<Suggestion> = [
+            Suggestion { name: "1", label: "1  Browse folders", hint: "Explore from home or switch drives" },
+            Suggestion { name: "2", label: "2  Enter a path", hint: "Open an existing folder" },
+            Suggestion { name: "3", label: "3  Create a folder", hint: "Choose a location and name it" },
+            Suggestion { name: "4", label: "4  Current folder", hint: "Work in the folder shown above" }
+        ]
+        if text.is_empty() { return choices }
+        for item in choices {
+            if text == item.name { matches.push(item.clone()) }
+        }
+        if matches.is_empty() { matches.push(Suggestion { name: text.clone(), hint: "Open typed path" }) }
+        return matches
+    }
     if !panel.folders.is_empty() {
         let filter = text.ascii_lower_str()
         for entry in panel.folders {
             if entry == "/mkdir" && !filter.is_empty() && filter != "/mkdir" { continue }
             if !entry.ascii_lower_str().contains(filter) { continue }
             let hint = if entry == "." { "Work here" } else if entry == ".." { "Parent folder" }
-                else if entry == "/mkdir" { "New folder" } else { "Open folder" }
+                else if entry == "/mkdir" { "New folder" }
+                else if entry.ends_with(":\\") { "Drive" } else { "Open folder" }
             if !filter.is_empty() && entry == text {
                 matches.clear()
                 matches.push(Suggestion { name: entry.clone(), hint })
                 return matches
             }
-            matches.push(Suggestion { name: entry.clone(), hint })
+            if panel.parent && entry == "/mkdir" {
+                matches.push(Suggestion { name: entry.clone(), label: "Create here", hint: "Enter a new folder name" })
+            } else { matches.push(Suggestion { name: entry.clone(), hint }) }
         }
         if matches.is_empty() && !text.is_empty() {
-            let hint = if text.starts_with("/mkdir ") { "Create and open" } else { "Open typed path" }
+            let hint = if panel.parent { "Choose or create path" } else if text.starts_with("/mkdir ") { "Create and open" } else { "Open typed path" }
             matches.push(Suggestion { name: text.clone(), hint })
         }
     } else if text.starts_with("/") && text.len() <= 128 && command_end(text) == text.len() {
@@ -157,15 +175,20 @@ priv fn menu_frame(items: Vec<Suggestion>, selected: u64, width: u64, count: u64
     let room = std.u64.saturating_sub(width, 3)
     let label_width = std.num.min(if width < 54 { 10 } else { 16 }, room)
     for i in first..first + count {
-        label_width = std.num.max(label_width, std.num.min(room / 2, items[i].name.str_width() + 2))
+        let label = items[i].label
+        let desired = if label.is_empty() { std.num.min(room / 2, items[i].name.str_width() + 2) }
+            else { std.num.min(room, label.str_width() + 2) }
+        label_width = std.num.max(label_width, desired)
     }
     for i in first..first + count {
         let row = items[i]
         let mark = if i == selected { " › " } else { "   " }
         let special = row.name == "." || row.name == ".." || (row.name == "/mkdir" && row.hint == "New folder")
-        let span = if width >= 34 { label_width } else if special { std.num.min(room, 8) } else { room }
-        let name = cells(fit_label(visible(row.name, false), span), span)
-        let place = if i == selected && items.len() > count && width >= 50 { "  ${i + 1}/${items.len()} " } else { "" }
+        let span = if !row.label.is_empty() && width < 54 { room }
+            else if width >= 34 { label_width } else if special { std.num.min(room, 8) } else { room }
+        let title = if row.label.is_empty() { row.name } else { row.label }
+        let name = cells(fit_label(visible(title, false), span), span)
+        let place = if i == selected && items.len() > count && width >= 54 { "  ${i + 1}/${items.len()} " } else { "" }
         let available = room - span - place.len()
         let hint = cells(row.hint, available)
         if i == selected {

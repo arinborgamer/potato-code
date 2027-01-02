@@ -29,6 +29,8 @@ pub struct Options {
     no_color: bool
     @cli.Command(help: "Force ANSI styling even when output is redirected")
     color: bool
+    @cli.Command(help: "Start in the current directory without the project chooser")
+    here: bool
 }
 
 priv fn window_for(opts: Options, provider: Provider, model: str) -> u64 fails { Problem } {
@@ -228,16 +230,31 @@ priv fn repl(opts: Options) -> u8
     let interactive = tty && std.sys.Stdio.is_tty(1) && (std.sys.Env.var("TERM") ?? "") != "dumb"
     let color = !opts.no_color && (opts.color || (interactive && std.sys.Env.var("NO_COLOR").is_none()))
         && std.sys.enable_vt_if_console(1)
+    let width: u64 = if interactive {
+        try { std.os.term_winsize(1)?.cols.to_u64() } catch { std.os.Errno { .. } => 0 }
+    } else { 0 }
+    let rich = interactive && color && width >= 24
+    let ui = Console { input: std.bytes.Bytes.new(), color, rich, width }
+    if rich {
+        if std.os.target_os() == 2u8 { ui.roots = drive_roots(ConsoleHandles.drive_mask()) }
+        else { ui.roots = ["/"] }
+        if !opts.here && !opts.resume && opts.session.is_none() {
+            let cwd = std.path.resolve(".") ?? fail Problem { message: "Cannot determine current folder." }
+            let home = std.sys.home_dir() ?? cwd.clone()
+            loop {
+                let choice = choose_project(mut ui, cwd, home)?
+                let .Some(dest) = choice else { return 0 }
+                if dest == cwd || change_folder(dest) { break }
+                output("Cannot enter folder. Check access and path length.\n")?
+            }
+        }
+    }
+    ui.project = discover()?
     if interactive && needs_discovery(opts, cfg) {
         if color { output(paint(true, "2", "Checking Ollama…"))? }
         select_local_model(opts, mut cfg)
         if color { output("\r\x1b[2K")? }
     }
-    let width: u64 = if interactive {
-        try { std.os.term_winsize(1)?.cols.to_u64() } catch { std.os.Errno { .. } => 0 }
-    } else { 0 }
-    let rich = interactive && color && width >= 24
-    let ui = Console { input: std.bytes.Bytes.new(), color, rich, width, project: discover()? }
     let history = start_chat(opts, mut ui, mut cfg)?
     if rich {
         output(welcome(ui, cfg, width - 1, true))?

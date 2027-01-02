@@ -52,7 +52,7 @@ Use a trusted working directory. Install `curl` for model requests, Git for bran
 
 On Windows, extract the ZIP and keep **Potato Code.cmd** next to **potato-code.exe**. Start Ollama, then double-click **Potato Code.cmd**. The launcher opens a new Windows Terminal window in its own folder, including when the path contains spaces. If Windows Terminal is unavailable, it runs in the current console.
 
-To work in a different project, put the executable on `PATH` or run it by path from that project. From the extracted folder, run the following in PowerShell.
+In 1.0.4, choose a project at startup or put the executable on `PATH` and run it with `--here` from the project. From the extracted folder, run the following in PowerShell.
 
 ```powershell
 .\potato-code.exe --version
@@ -177,11 +177,20 @@ With the 1.0.4 Windows build, keep `glass.ps1` beside `potato-code.exe` in a per
 powershell -NoProfile -File .\glass.ps1
 ```
 
-Open **Potato Glass** from the Windows Terminal profile menu. Restart Terminal if the profile hasn't appeared. It opens Potato Code with Ollama in the installation folder. Use `/repo` to choose a project. The script adds its own [profile fragment](https://learn.microsoft.com/en-us/windows/terminal/json-fragment-extensions) and leaves your default profile alone.
+Open **Potato Glass** from the Windows Terminal profile menu. Restart Terminal if the profile hasn't appeared. It opens the project chooser with Ollama selected. The script adds its own [profile fragment](https://learn.microsoft.com/en-us/windows/terminal/json-fragment-extensions) and leaves your default profile alone.
 
 The profile uses [Windows Terminal acrylic](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/profile-appearance#opacity) at 84% opacity. Transparency depends on Windows settings and your terminal. Run the same command with `-Opacity 95` for a more opaque background, or `-Remove` to uninstall the profile. If you move the executable, rerun the script from its new folder.
 
 ### Work in another folder
+
+In 1.0.4, use the arrow keys or type a number and press Enter to choose where to start. Potato Code loads instructions, skills and MCP settings after you select the project.
+
+1. **Browse folders** starts at your home folder. Pick a drive on Windows, enter a folder, or choose `..` to go up. Select **Work here** to finish.
+2. **Enter a path** opens an existing folder. Paste a full path, including spaces, or use `~` for home.
+3. **Create a folder** lets you browse to a parent, select **Create here**, then enter a name. You can also paste a new full path like `D:\Projects\My App`. Potato Code creates missing directories and opens the new project.
+4. **Current folder** starts in the directory shown at the top.
+
+Esc backs out of a picker and exits from the startup menu. Use `--here` to skip the chooser. Resumed sessions, piped input, plain text mode and terminals narrower than 24 columns start in the current directory.
 
 Enter `/repo` to open the picker. Type part of a folder name or paste a path, press Enter to browse it, then select **Work here**. Choose `..` to go up. To start a project, select **New folder**, type the name and press Enter. Esc cancels.
 
@@ -366,7 +375,7 @@ blood --frozen build --release --opt z --lto full -o potato-code
 
 Run `pwsh -NoProfile -File ./tests/smoke.ps1 -Binary ./potato-code.exe` on Windows or substitute `./potato-code` on Unix. The [test suite](tests) uses `std.sys.MemFs`, captured I/O and injected layers. CLI checks use loopback SSE and JSON fixtures, a disposable Git worktree and a local MCP subprocess. They need no provider account. Run `pwsh -NoProfile -File ./tests/launcher.ps1` on Windows to check argument boundaries in a directory with spaces.
 
-The 1.0.4 Windows candidate passed **116/116 tests** in development and release modes, **66/66 CLI checks**, and separate checks for the Windows launcher and optional terminal profile. Run `pwsh -NoProfile -File ./tests/glass.ps1` to test profile installation, updates and removal in a temporary folder. Hosted provider checks use local fixtures.
+The 1.0.4 Windows candidate passed **118/118 tests** in development and release modes, **66/66 CLI checks**, and separate checks for the Windows launcher and optional terminal profile. Twelve additional terminal scenarios covered project selection, creation on a second drive, Unicode paths, cancellation and narrow windows. Run `pwsh -NoProfile -File ./tests/glass.ps1` to test profile installation, updates and removal in a temporary folder. Hosted provider checks use local fixtures.
 
 The [workflow](.github/workflows/release.yml) checks Windows x64 and Linux x64 on pushes and pull requests. Tags publish those two platforms after checks pass. Manual runs also test experimental macOS ARM64 builds. See [Contributing](CONTRIBUTING.md).
 

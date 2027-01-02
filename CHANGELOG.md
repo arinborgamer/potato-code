@@ -2,6 +2,8 @@
 
 ## 1.0.4 (unreleased)
 
+- Choose a project before loading its instructions. Browse from home, switch Windows drives, paste a path or create a nested project anywhere you have write access. Use `--here` to start in the current directory.
+
 - See the active folder, branch, model and context at a glance. Browse highlighted commands and use two-column help on wide terminals.
 - Install the optional **Potato Glass** Windows Terminal profile with `glass.ps1`. Use `-Remove` to uninstall it.
 - Complete partial commands before running them. Move through previous slash commands with the arrow keys.

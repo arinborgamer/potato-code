@@ -1,5 +1,51 @@
 namespace potato_code
 
+priv fn drive_roots(mask: u32) -> Vec<str> {
+    let roots: Vec<str> = []
+    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    let bits = mask
+    for i in 0..letters.len() {
+        if (bits & 1) != 0 {
+            let letter = letters[i..i + 1]
+            roots.push("$letter:\\")
+        }
+        bits = bits >> 1
+    }
+    roots
+}
+
+// Select the working directory before discovering instructions or starting MCP.
+priv fn choose_project(mut ui: Console, cwd: str, home: str) -> Option<str>
+    needs { std.sys.Fs, std.sys.Stdio, PanelInput } fails { Problem } {
+    loop {
+        output(project_heading(ui, cwd, home))?
+        let .Some(choice) = PanelInput.read(mut ui, Panel { chooser: true })? else { return .None }
+        if choice == "4" { return .Some(cwd.clone()) }
+        if choice == "1" || choice == "3" {
+            let picked = browse_folder(mut ui, home, home, choice == "3")?
+            if picked.is_some() { return picked }
+            continue
+        }
+        let raw = choice.clone()
+        if choice == "2" {
+            output("  Type or paste the full path. Use ~ for your home folder.\n")?
+            let .Some(path) = PanelInput.read(mut ui, Panel { entering: true })? else { continue }
+            raw = move path
+        }
+        if raw.trim().is_empty() { continue }
+        let dest = try {
+            let path = folder_path(cwd, raw, home)?
+            open_folder(path)?
+        } catch {
+            Problem { message } => {
+                output("${paint(true, ACCENT, visible(message, false))}\n")?
+                continue
+            }
+        }
+        return .Some(dest)
+    }
+}
+
 priv fn folder_command(text: str) -> bool {
     let name = text[..command_end(text)]
     name == "/cd" || name == "/repo" || name == "/mkdir"
@@ -101,7 +147,6 @@ priv fn folder_target(mut ui: Console, arg: str, tty: bool, create: bool) -> Opt
     needs { std.sys.Fs, std.sys.Stdio, PanelInput } fails { Problem } {
     let cwd = std.path.resolve(".") ?? fail Problem { message: "Cannot determine current folder." }
     let home = std.path.parent_in(std.path.host_flavor(), ui.project.home) ?? cwd.clone()
-    let current = cwd.clone()
     if create { return create_target(mut ui, cwd, home, arg, tty)? }
     if !arg.is_empty() {
         let path = if arg == "-" {
@@ -124,8 +169,23 @@ priv fn folder_target(mut ui: Console, arg: str, tty: bool, create: bool) -> Opt
         if dest == cwd { return .None }
         return .Some(dest)
     }
+    let dest = browse_folder(mut ui, cwd, home, false)?
+    if dest is .Some(path) && path == cwd { return .None }
+    dest
+}
+
+priv fn browse_folder(mut ui: Console, start: str, home: str, parent: bool) -> Option<str>
+    needs { std.sys.Fs, std.sys.Stdio, PanelInput } fails { Problem } {
+    let current = start.clone()
     loop {
-        let entries = std.sys.Fs.list(current) ?? fail Problem { message: "Cannot list $current." }
+        let entries = std.sys.Fs.list(current) catch {
+            std.sys.IoError { .. } => {
+                output("Cannot list ${visible(current, false)}. Check folder permissions.\n")?
+                if current == start { return .None }
+                current = start.clone()
+                continue
+            }
+        }
         let dirs: Vec<str> = []
         for entry in entries {
             if entry.kind is .Dir && entry.name != ".git" && visible(entry.name, false) == entry.name {
@@ -133,23 +193,38 @@ priv fn folder_target(mut ui: Console, arg: str, tty: bool, create: bool) -> Opt
             }
         }
         dirs.sort()
-        let items: Vec<str> = [".", "..", "/mkdir"]
+        let items: Vec<str> = []
+        if parent { items.push("/mkdir") }
+        else { items.push(".") }
+        items.push("..")
+        if !parent { items.push("/mkdir") }
+        for root in ui.roots { items.push(root.clone()) }
         for dir in dirs { items.push(dir.clone()) }
-        let label = paint(true, ACCENT, "Choose folder")
+        let label = paint(true, ACCENT, if parent { "Create a folder in" } else { "Choose folder" })
         let shown = visible(current, false)
         output("$label  $shown\n")?
-        let .Some(choice) = PanelInput.read(mut ui, Panel { folders: move items })? else { return .None }
+        let .Some(choice) = PanelInput.read(mut ui, Panel { folders: move items, parent })? else { return .None }
         if choice.is_empty() { return .None }
         if choice == "." {
-            if current == cwd { return .None }
+            if parent { continue }
             return .Some(current)
         }
         if choice == "/mkdir" || choice.starts_with("/mkdir ") {
-            return create_target(mut ui, current, home, choice[6..].trim(), tty)?
+            let created = create_target(mut ui, current, home, choice[6..].trim(), true) catch {
+                Problem { message } => {
+                    output("${paint(true, ACCENT, visible(message, false))}\n")?
+                    continue
+                }
+            }
+            if created.is_some() { return created }
+            continue
         }
         current = try {
             let path = if dirs.contains(choice) { std.path.join_in(std.path.host_flavor(), current, choice) }
                 else { folder_path(current, choice, home)? }
+            if parent && !dirs.contains(choice) && !(std.sys.Fs.exists(path) ?? true) {
+                return create_target(mut ui, current, home, choice, true)?
+            }
             open_folder(path)?
         } catch {
             Problem { message } => {

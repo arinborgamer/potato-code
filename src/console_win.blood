@@ -12,6 +12,8 @@ priv struct DirectoryPath { units: [u16; 4096] }
 
 priv extern service ConsoleHandles {
     @target(os: "windows")
+    fn drive_mask() -> u32 = "GetLogicalDrives";
+    @target(os: "windows")
     fn win_dir(mut path: DirectoryPath) -> i32 = "SetCurrentDirectoryW";
     @target(os: "linux", os: "macos")
     fn unix_dir(path: std.ffi.CStr) -> i32 = "chdir";
