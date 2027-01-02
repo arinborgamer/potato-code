@@ -42,8 +42,8 @@ priv fn native_project(mut ui: Console, home: str, choice: str) -> Option<str>
 
 priv fn choose_project(mut ui: Console, cwd: str, home: str) -> Option<str>
     needs { std.sys.Fs, std.sys.Stdio, PanelInput } fails { Problem } {
+    output(project_heading(ui, cwd, home))?
     loop {
-        output(project_heading(ui, cwd, home))?
         let .Some(choice) = PanelInput.read(mut ui, Panel { chooser: true, native_picker: ui.native_picker })? else { return .None }
         if choice == "4" { return .Some(cwd.clone()) }
         ui.selected_file = ""

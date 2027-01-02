@@ -244,6 +244,9 @@ priv fn repl(opts: Options) -> u8
         if !opts.here && !opts.resume && opts.session.is_none() {
             let cwd = std.path.resolve(".") ?? fail Problem { message: "Cannot determine current folder." }
             let home = std.sys.home_dir() ?? cwd.clone()
+            // Keep the temporary chooser out of the shell and chat scrollback.
+            output("\x1b[?1049h\x1b[H")?
+            defer { output("\x1b[?1049l") catch { Problem { .. } => {} } }
             loop {
                 let choice = choose_project(mut ui, cwd, home)?
                 let .Some(dest) = choice else { return 0 }
